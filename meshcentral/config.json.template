@@ -1,0 +1,63 @@
+{
+  "settings": {
+    "cert": "__SERVER_IP__",
+    "port": 4430,
+    "aliasPort": 443,
+    "redirPort": 0,
+    "tlsOffload": true,
+    "trustedProxy": "0.0.0.0/0",
+    "WANonly": true,
+    "selfUpdate": false,
+    "allowLoginToken": false,
+    "allowFraming": false,
+    "cookieIpCheck": false,
+    "agentPong": 300,
+    "plugins": {
+      "enabled": false
+    }
+  },
+  "domains": {
+    "": {
+      "title": "Sysnet Remote",
+      "newAccounts": false,
+      "loginKey": [
+        "__MESH_LOGIN_KEY__"
+      ]
+    },
+    "mesh": {
+      "title": "Sysnet Central",
+      "title2": "Remote Support",
+      "newAccounts": false,
+      "certUrl": "https://nginx-proxy:443/",
+      "userConsentFlags": 120,
+      "agentNoProxy": true,
+      "passwordRequirements": {
+        "min": 12,
+        "upper": 1,
+        "lower": 1,
+        "numeric": 1,
+        "force2factor": true,
+        "lock": 5
+      },
+      "sessionRecording": {
+        "filepath": "/opt/meshcentral/meshcentral-recordings",
+        "index": true,
+        "maxRecordingDays": 30,
+        "maxRecordingSizeMegabytes": 5000,
+        "protocols": [
+          2
+        ]
+      },
+      "auditLog": true,
+      "consentMessages": {
+        "title": "Sysnet Central",
+        "desktop": "{0} (Sysnet IT Support) is requesting remote desktop access. This session will be recorded. Grant access?",
+        "terminal": "{0} (Sysnet IT Support) is requesting remote terminal access. Grant access?",
+        "files": "{0} (Sysnet IT Support) is requesting remote file access. Grant access?"
+      },
+      "titlePicture": "sysnet-title.png",
+      "loginPicture": "sysnet-login.png",
+      "siteStyle": 3
+    }
+  }
+}

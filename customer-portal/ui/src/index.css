@@ -1,0 +1,106 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    @apply bg-surface-900 text-slate-900 font-sans antialiased;
+    background-image:
+      radial-gradient(ellipse at 15% 0%, rgba(60, 63, 196, 0.05) 0%, transparent 45%),
+      radial-gradient(ellipse at 85% 15%, rgba(15, 157, 142, 0.04) 0%, transparent 40%);
+    background-attachment: fixed;
+  }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { @apply bg-surface-700; }
+  ::-webkit-scrollbar-thumb { @apply bg-surface-500 rounded-full; }
+  ::-webkit-scrollbar-thumb:hover { @apply bg-slate-400; }
+}
+
+@layer components {
+  /* Card */
+  .card {
+    @apply bg-surface-800 border border-surface-600 rounded-2xl shadow-sm shadow-slate-200/60;
+  }
+  .card-hover {
+    @apply card transition-all duration-200 hover:border-brand-400/40 hover:shadow-md hover:shadow-brand-500/10;
+  }
+
+  /* Stat badge */
+  .badge-green  { @apply inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-700 border border-emerald-500/25; }
+  .badge-red    { @apply inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-500/10 text-red-700 border border-red-500/25; }
+  .badge-yellow { @apply inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/10 text-amber-700 border border-amber-500/25; }
+  .badge-blue   { @apply inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-500/10 text-blue-700 border border-blue-500/25; }
+  .badge-gray   { @apply inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-500/10 text-slate-600 border border-slate-500/25; }
+
+  /* Button variants */
+  .btn-primary {
+    @apply inline-flex items-center gap-2 px-4 py-2 bg-brand-500 hover:bg-brand-600
+           text-white font-medium rounded-lg transition-all duration-150
+           shadow-md shadow-brand-500/25 hover:shadow-brand-500/35 active:scale-95;
+  }
+  .btn-ghost {
+    @apply inline-flex items-center gap-2 px-4 py-2 text-slate-500 hover:text-slate-800
+           hover:bg-surface-700 rounded-lg transition-all duration-150 active:scale-95;
+  }
+  .btn-danger {
+    @apply inline-flex items-center gap-2 px-4 py-2 bg-red-500/10 hover:bg-red-500/15
+           text-red-600 hover:text-red-700 font-medium rounded-lg border border-red-500/25
+           transition-all duration-150 active:scale-95;
+  }
+
+  /* Form inputs */
+  .input {
+    @apply w-full px-4 py-2.5 bg-white border border-surface-600 rounded-lg
+           text-slate-800 placeholder-slate-400 text-sm
+           focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-500
+           transition-all duration-150;
+  }
+
+  /* Table */
+  .table-container { @apply w-full overflow-x-auto; }
+  .table { @apply w-full text-sm; }
+  .table thead tr { @apply border-b border-surface-600; }
+  .table thead th { @apply px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider; }
+  .table tbody tr { @apply border-b border-surface-700 hover:bg-surface-700/60 transition-colors; }
+  .table tbody td { @apply px-4 py-3 text-slate-700; }
+
+  /* Tighter padding for tables embedded in a 1/3-width dashboard card,
+     where the default .table padding pushes 4-5 columns past the card
+     edge instead of engaging .table-container's horizontal scroll. */
+  .table-compact thead th { @apply px-2 py-2 text-[11px]; }
+  .table-compact tbody td { @apply px-2 py-2.5 text-xs; }
+
+  /* Sidebar item */
+  .nav-item {
+    @apply flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium
+           text-slate-500 hover:text-slate-800 hover:bg-surface-700
+           transition-all duration-150 cursor-pointer;
+  }
+  .nav-item.active {
+    @apply text-brand-600 bg-brand-50 border border-brand-100;
+  }
+
+  /* Pulse dot */
+  .pulse-dot {
+    @apply w-2 h-2 rounded-full;
+  }
+  .pulse-dot.green { @apply bg-emerald-500; animation: pulse-green 2s infinite; }
+  .pulse-dot.red   { @apply bg-red-500; animation: pulse-red 2s infinite; }
+}
+
+@keyframes pulse-green {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.4); }
+  50% { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
+}
+@keyframes pulse-red {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4); }
+  50% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
+}
+
+/* Mobile: wide tables scroll sideways instead of stretching the page */
+@media (max-width: 767px) {
+  table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .card { max-width: 100%; }
+}

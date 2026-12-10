@@ -1,0 +1,290 @@
+<!-- Sysnet SOC custom rules (100200-100299). Managed in /opt/wazuh-poc/custom-rules. Rollback: delete this file from /var/ossec/etc/rules and restart the manager. -->
+<group name="sysnet,">
+
+  <!-- ===== Failed logins: network devices ===== -->
+  <rule id="100205" level="5">
+    <if_sid>70020</if_sid>
+    <field name="log_component">Authentication</field>
+    <field name="sophos_fw_status_msg">^Failed$</field>
+    <description>Sophos Firewall: login failed for user $(user_name) from $(src_ip)</description>
+    <mitre><id>T1110</id></mitre>
+    <group>authentication_failed,pci_dss_10.2.4,</group>
+  </rule>
+
+  <rule id="100206" level="5">
+    <decoded_as>sysnet-cisco-sb</decoded_as>
+    <match>REJECTED|failed|FAILED</match>
+    <description>Cisco SB switch: login rejected for user $(dstuser) from $(srcip)</description>
+    <mitre><id>T1110</id></mitre>
+    <group>authentication_failed,pci_dss_10.2.4,</group>
+  </rule>
+
+  <!-- ===== Brute force ===== -->
+  <rule id="100200" level="10" frequency="8" timeframe="120">
+    <if_matched_group>authentication_failed</if_matched_group>
+    <same_srcip />
+    <description>Brute force: 8+ failed logins from $(srcip) in 2 minutes (any source)</description>
+    <mitre><id>T1110</id></mitre>
+    <group>authentication_failures,brute_force,pci_dss_11.4,</group>
+  </rule>
+
+  <rule id="100207" level="10" frequency="5" timeframe="120">
+    <if_matched_sid>100205</if_matched_sid>
+    <description>Brute force on Sophos Firewall admin/VPN login (5+ failures in 2 min)</description>
+    <mitre><id>T1110</id></mitre>
+    <group>authentication_failures,brute_force,</group>
+  </rule>
+
+
+  <!-- ===== Malware ===== -->
+  <rule id="100210" level="12">
+    <if_sid>62152</if_sid>
+    <description>Defender real-time protection was DISABLED</description>
+    <mitre><id>T1562.001</id></mitre>
+    <group>malware,defense_evasion,</group>
+  </rule>
+
+  <!-- ===== Ransomware indicators ===== -->
+  <rule id="100220" level="13">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(vssadmin.+delete\s+shadows|wmic.+shadowcopy.+delete|bcdedit.+recoveryenabled\s+no|wbadmin.+delete\s+(catalog|backup)|cipher\s+/w)</field>
+    <description>Ransomware indicator: backup/shadow copy destruction command: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1490</id></mitre>
+    <group>ransomware,</group>
+  </rule>
+
+  <rule id="100221" level="12" frequency="40" timeframe="60">
+    <if_matched_sid>550</if_matched_sid>
+    <description>Ransomware indicator: mass file modification (40+ files in 60s)</description>
+    <mitre><id>T1486</id></mitre>
+    <group>ransomware,syscheck,</group>
+  </rule>
+
+  <rule id="100222" level="12" frequency="40" timeframe="60">
+    <if_matched_sid>553</if_matched_sid>
+    <description>Ransomware indicator: mass file deletion (40+ files in 60s)</description>
+    <mitre><id>T1485</id></mitre>
+    <group>ransomware,syscheck,</group>
+  </rule>
+
+  <rule id="100223" level="13">
+    <if_sid>554</if_sid>
+    <field name="file" type="pcre2">(?i)\.(locked|encrypted|crypted|crypt|cry|wncry|ryk|lockbit|akira|blackcat)$|(?i)(how_to_decrypt|readme_to_restore|restore_files|decrypt_instructions)</field>
+    <description>Ransomware indicator: encrypted file / ransom note created: $(file)</description>
+    <mitre><id>T1486</id></mitre>
+    <group>ransomware,syscheck,</group>
+  </rule>
+
+  <rule id="100224" level="12">
+    <if_sid>60117</if_sid>
+    <description>Windows Security log cleared (anti-forensics)</description>
+    <mitre><id>T1070.001</id></mitre>
+    <group>defense_evasion,</group>
+  </rule>
+
+  <!-- ===== Privilege escalation ===== -->
+  <rule id="100230" level="12">
+    <if_sid>2947</if_sid>
+    <description>Privilege escalation: Linux user added to sudo group</description>
+    <mitre><id>T1098</id></mitre>
+    <group>privilege_escalation,</group>
+  </rule>
+
+  <rule id="100231" level="8">
+    <if_sid>5402,5403</if_sid>
+    <field name="command" type="pcre2">(?:/|^)(ba|z|da|k)?sh$|(?:/|^)su(\s|$)|(?i)(visudo|/etc/sudoers|chmod\s+[0-7]*4[0-7]{3}|passwd\s+root)</field>
+    <description>Privilege escalation: $(srcuser) opened a root shell / changed privileges via sudo: $(command)</description>
+    <mitre><id>T1548.003</id></mitre>
+    <group>privilege_escalation,</group>
+  </rule>
+
+  <!-- ===== Unauthorized software installation ===== -->
+  <rule id="100240" level="7">
+    <if_sid>2901,2902,60634</if_sid>
+    <description>Software installed: review if authorised</description>
+    <group>software_install,</group>
+  </rule>
+
+  <rule id="100241" level="12">
+    <if_sid>100240</if_sid>
+    <match type="pcre2">(?i)\b(nmap|masscan|hydra|john|hashcat|ncat|netcat|nc\.traditional|mimikatz|wireshark|tshark|tor|proxychains|metasploit|sqlmap|aircrack|anydesk|teamviewer|rustdesk|utorrent|bittorrent)\b</match>
+    <description>Unauthorized software: hacking / remote-access / P2P tool installed</description>
+    <mitre><id>T1072</id></mitre>
+    <group>software_install,policy_violation,</group>
+  </rule>
+
+  <!-- ===== USB device usage ===== -->
+  <rule id="100250" level="8">
+    <if_sid>81100</if_sid>
+    <match>usb-storage|USB Mass Storage</match>
+    <description>USB storage device connected (Linux)</description>
+    <mitre><id>T1052.001</id></mitre>
+    <group>usb,policy_violation,</group>
+  </rule>
+
+  <rule id="100251" level="8">
+    <if_sid>60227</if_sid>
+    <description>USB/external device connected (Windows): $(win.eventdata.deviceDescription)</description>
+    <mitre><id>T1052.001</id></mitre>
+    <group>usb,policy_violation,</group>
+  </rule>
+
+  <!-- ===== File integrity (critical files) ===== -->
+  <rule id="100260" level="10">
+    <if_sid>550,553,554</if_sid>
+    <field name="file" type="pcre2">^/etc/(passwd|shadow|group|sudoers|ssh/sshd_config|crontab)|^/etc/sudoers\.d/|^/root/\.ssh/|(?i)^c:\\windows\\system32\\drivers\\etc\\hosts</field>
+    <description>FIM: critical system file changed: $(file)</description>
+    <mitre><id>T1098</id></mitre>
+    <group>syscheck,pci_dss_11.5,</group>
+  </rule>
+
+  <!-- ===== Service crashes ===== -->
+  <rule id="100270" level="7">
+    <if_sid>40700</if_sid>
+    <match type="pcre2">Main process exited, code=(killed|dumped)|Failed with result '(core-dump|signal|watchdog)'</match>
+    <description>Linux service crashed (systemd: main process killed / core dump)</description>
+    <group>service_availability,</group>
+  </rule>
+
+  <rule id="100271" level="10" frequency="3" timeframe="600">
+    <if_matched_sid>100270</if_matched_sid>
+    <description>Linux service crashing repeatedly (3+ in 10 min)</description>
+    <group>service_availability,</group>
+  </rule>
+
+  <rule id="100272" level="10" frequency="3" timeframe="600">
+    <if_matched_sid>61107</if_matched_sid>
+    <description>Windows service crashing repeatedly (3+ in 10 min)</description>
+    <group>service_availability,</group>
+  </rule>
+
+  <!-- ===== Sophos Firewall SFOS (new log format) ===== -->
+  <rule id="100300" level="0">
+    <decoded_as>sysnet-sophos-sfos</decoded_as>
+    <description>Sophos Firewall (SFOS) event</description>
+    <group>sophos_fw,</group>
+  </rule>
+
+  <rule id="100301" level="0">
+    <if_sid>100300</if_sid>
+    <field name="log_subtype">^Denied$</field>
+    <description>Sophos Firewall: traffic denied ($(log_component)) from $(srcip) to $(dstip):$(dstport)</description>
+    <group>sophos_fw,firewall_drop,</group>
+  </rule>
+
+  <rule id="100302" level="8" frequency="30" timeframe="60">
+    <if_matched_sid>100301</if_matched_sid>
+    <same_srcip />
+    <description>Sophos Firewall: possible scan - 30+ denied connections from $(srcip) in 60s</description>
+    <mitre><id>T1046</id></mitre>
+    <group>sophos_fw,recon,</group>
+  </rule>
+
+  <rule id="100303" level="0">
+    <if_sid>100301</if_sid>
+    <field name="log_component">^Appliance Access$</field>
+    <description>Sophos Firewall: blocked access to the firewall itself from $(srcip) to port $(dstport)</description>
+    <group>sophos_fw,access_denied,</group>
+  </rule>
+
+  <rule id="100304" level="5">
+    <if_sid>100300</if_sid>
+    <field name="log_subtype" type="pcre2">^(Authentication|Admin)$</field>
+    <field name="sfos_status" type="pcre2">(?i)^fail</field>
+    <description>Sophos Firewall: login failed ($(log_component)) user $(dstuser) from $(srcip)</description>
+    <mitre><id>T1110</id></mitre>
+    <group>sophos_fw,authentication_failed,pci_dss_10.2.4,</group>
+  </rule>
+
+  <rule id="100305" level="10" frequency="5" timeframe="120">
+    <if_matched_sid>100304</if_matched_sid>
+    <same_srcip />
+    <description>Sophos Firewall: brute force - 5+ failed logins from $(srcip) in 2 min</description>
+    <mitre><id>T1110</id></mitre>
+    <group>sophos_fw,authentication_failures,brute_force,</group>
+  </rule>
+
+  <rule id="100306" level="3">
+    <if_sid>100300</if_sid>
+    <field name="log_subtype" type="pcre2">^(Authentication|Admin)$</field>
+    <field name="sfos_status" type="pcre2">(?i)^success</field>
+    <field name="message" type="pcre2">(?i)(logged in|log in|login|authenticated|connected)</field>
+    <description>Sophos Firewall: login success ($(log_component)) user $(dstuser) from $(srcip)</description>
+    <group>sophos_fw,authentication_success,</group>
+  </rule>
+
+  <rule id="100314" level="3">
+    <if_sid>100300</if_sid>
+    <field name="log_subtype">^System$</field>
+    <field name="message" type="pcre2">(?i)definitions? (upgraded|updated)</field>
+    <description>Sophos Firewall: $(log_component) definitions updated</description>
+    <group>sophos_fw,update,</group>
+  </rule>
+
+  <rule id="100315" level="7">
+    <if_sid>100300</if_sid>
+    <field name="log_subtype">^System$</field>
+    <field name="sfos_status" type="pcre2">(?i)^fail</field>
+    <description>Sophos Firewall: $(log_component) system task failed - $(message)</description>
+    <group>sophos_fw,update,</group>
+  </rule>
+
+  <rule id="100307" level="10">
+    <if_sid>100300</if_sid>
+    <field name="log_type" type="pcre2">^(IDP|Anti-Virus|Anti-Spam|ATP|Sandbox|Advanced Threat Protection|Zero-day protection)$</field>
+    <description>Sophos Firewall: threat detected ($(log_type) / $(log_component)) $(srcip) -> $(dstip)</description>
+    <mitre><id>T1071</id></mitre>
+    <group>sophos_fw,malware,ids,</group>
+  </rule>
+
+  <rule id="100308" level="12">
+    <if_sid>100307</if_sid>
+    <field name="severity" type="pcre2">(?i)^(critical|alert|emergency|major)$</field>
+    <description>Sophos Firewall: CRITICAL threat ($(log_type)) $(srcip) -> $(dstip)</description>
+    <group>sophos_fw,malware,ids,</group>
+  </rule>
+
+  <rule id="100309" level="5">
+    <if_sid>100300</if_sid>
+    <field name="log_type">^Event$</field>
+    <field name="log_component" type="pcre2">^(Admin|GUI|CLI|Configuration)</field>
+    <field name="message" type="pcre2" negate="yes">(?i)(logged in|log in|login|authenticat)</field>
+    <description>Sophos Firewall: admin activity - $(message)</description>
+    <group>sophos_fw,config_changed,</group>
+  </rule>
+
+  <rule id="100310" level="7">
+    <if_sid>100303</if_sid>
+    <dstport>^22$|^23$|^443$|^4444$|^8443$|^161$|^3389$|^80$</dstport>
+    <description>Sophos Firewall: blocked attempt to reach firewall management port $(dstport) from $(srcip)</description>
+    <mitre><id>T1133</id></mitre>
+    <group>sophos_fw,access_denied,</group>
+  </rule>
+
+  <!-- ===== Agent health (audit N6, 2026-12-09) ===== -->
+  <!-- 504 fires after agents_disconnection_time (10m) without keepalive: possible tampering or host down -->
+  <rule id="100273" level="12">
+    <if_sid>504</if_sid>
+    <description>Wazuh agent disconnected for more than 10 minutes (agent named in log) - check host / possible tampering</description>
+    <mitre><id>T1562.001</id></mitre>
+    <group>agent_health,</group>
+  </rule>
+  <!-- 506 graceful stop: visible in portal, not notified (planned restarts are common) -->
+  <rule id="100274" level="7">
+    <if_sid>506</if_sid>
+    <description>Wazuh agent stopped on $(agent.name)</description>
+    <mitre><id>T1562.001</id></mitre>
+    <group>agent_health,</group>
+  </rule>
+
+  <!-- correlation rules that look back at other Sysnet rules must stay LAST in this file -->
+  <rule id="100201" level="13" timeframe="300">
+    <if_group>authentication_success</if_group>
+    <if_matched_group>authentication_failures</if_matched_group>
+    <same_srcip />
+    <description>CRITICAL: successful login from $(srcip) right after a brute force attack</description>
+    <mitre><id>T1110</id><id>T1078</id></mitre>
+    <group>brute_force,pci_dss_10.2.4,</group>
+  </rule>
+
+</group>

@@ -1,0 +1,24 @@
+<!-- Sysnet: Cisco Small Business (SG350/CBS) syslog: %AAA-W-REJECT: ... -->
+<decoder name="sysnet-cisco-sb">
+  <prematch type="pcre2">^%[A-Z0-9_]+-[A-Z]-[A-Z0-9_]+: </prematch>
+</decoder>
+<decoder name="sysnet-cisco-sb-user">
+  <parent>sysnet-cisco-sb</parent>
+  <regex type="pcre2">for user (\S+), source (\S+) </regex>
+  <order>dstuser, srcip</order>
+</decoder>
+
+<!-- Sysnet: Sophos Firewall SFOS v19.5+/v20+ syslog (device_name="SFW" timestamp="..." key="value" ...).
+     The built-in sophos-fw decoder only knows the older device="SFW" date= format. -->
+<decoder name="sysnet-sophos-sfos">
+  <prematch type="pcre2">^device_name="[^"]*" timestamp="</prematch>
+</decoder>
+<decoder name="sysnet-sophos-sfos-f"><parent>sysnet-sophos-sfos</parent><regex type="pcre2"> log_type="([^"]*)" log_component="([^"]*)" log_subtype="([^"]*)"</regex><order>log_type, log_component, log_subtype</order></decoder>
+<decoder name="sysnet-sophos-sfos-f"><parent>sysnet-sophos-sfos</parent><regex type="pcre2"> severity="([^"]*)"</regex><order>severity</order></decoder>
+<decoder name="sysnet-sophos-sfos-f"><parent>sysnet-sophos-sfos</parent><regex type="pcre2"> (?:status|auth_status)="([^"]*)"</regex><order>sfos_status</order></decoder>
+<decoder name="sysnet-sophos-sfos-f"><parent>sysnet-sophos-sfos</parent><regex type="pcre2"> src_ip="([^"]*)"</regex><order>srcip</order></decoder>
+<decoder name="sysnet-sophos-sfos-f"><parent>sysnet-sophos-sfos</parent><regex type="pcre2"> dst_ip="([^"]*)"</regex><order>dstip</order></decoder>
+<decoder name="sysnet-sophos-sfos-f"><parent>sysnet-sophos-sfos</parent><regex type="pcre2"> dst_port=(\d+)</regex><order>dstport</order></decoder>
+<decoder name="sysnet-sophos-sfos-f"><parent>sysnet-sophos-sfos</parent><regex type="pcre2"> user_name="([^"]+)"</regex><order>dstuser</order></decoder>
+<decoder name="sysnet-sophos-sfos-f"><parent>sysnet-sophos-sfos</parent><regex type="pcre2"> fw_rule_name="([^"]*)"</regex><order>fw_rule_name</order></decoder>
+<decoder name="sysnet-sophos-sfos-f"><parent>sysnet-sophos-sfos</parent><regex type="pcre2"> message="([^"]*)"</regex><order>message</order></decoder>

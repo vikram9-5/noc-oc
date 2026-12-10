@@ -1,0 +1,53 @@
+# SearXNG for rca-service's web_search node and the portal assistant's
+# web_search tool (see rca-service/web_search.py). Internal only: no nginx
+# route and no published port, so it can't become an open proxy. The secret
+# comes from SEARXNG_SECRET in .env.
+use_default_settings:
+  engines:
+    # Google CAPTCHAs a server IP quickly, and Brave rate-limited this server
+    # within a few test queries (2026-11-13). Several engines are kept, so
+    # when one CAPTCHAs (DuckDuckGo does now and then) the rest still answer.
+    keep_only:
+      - bing
+      - duckduckgo
+      - mojeek
+      - qwant
+      - startpage
+      - yahoo
+      - wikipedia
+
+# Several of these are disabled in SearXNG's defaults (bing was, so a normal
+# search only reached the blocked DuckDuckGo/Brave and returned nothing).
+engines:
+  - name: bing
+    disabled: false
+  - name: duckduckgo
+    disabled: false
+  - name: mojeek
+    disabled: false
+  - name: qwant
+    disabled: false
+  - name: startpage
+    disabled: false
+  - name: yahoo
+    disabled: false
+  - name: wikipedia
+    disabled: false
+
+general:
+  instance_name: "NOC search"
+
+server:
+  # The limiter is for public instances; the only client is rca-service.
+  limiter: false
+  public_instance: false
+  image_proxy: false
+
+search:
+  safe_search: 0
+  formats:
+    - json
+
+outgoing:
+  request_timeout: 4.0
+  max_request_timeout: 8.0

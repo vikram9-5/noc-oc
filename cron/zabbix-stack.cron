@@ -1,0 +1,44 @@
+# Zabbix stack scheduled jobs -- installed by ./install.sh to
+# /etc/cron.d/zabbix-stack with @STACK_DIR@ replaced by the repo path.
+# Edit this file in the repo and re-run ./install.sh to update.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Full backup (DBs + volumes) at 02:00
+0 2 * * *    root  /bin/bash @STACK_DIR@/backup.sh >> /var/log/zabbix-backup.log 2>&1
+
+# GLPI <-> Zabbix inventory sync, hourly
+0 * * * *    root  docker exec glpi-webhook python /app/inventory_sync.py >> /var/log/zabbix-glpi-inventory-sync.log 2>&1
+# GLPI ticket triage (local LLM), every 10 min
+*/10 * * * * root  docker exec glpi-webhook python /app/ticket_classifier.py >> /var/log/glpi-ticket-triage.log 2>&1
+
+# Teams channel reports at 09:30 and 16:30
+# disabled 2026-10-29 (no SLA card in Teams): 30 9,16 * * * root docker exec customer-portal-api python /app/send_team_report.py >> /var/log/teams-report.log 2>&1
+30 9,16 * * * root docker exec customer-portal-api python /app/send_full_status_teams.py >> /var/log/teams-full-status.log 2>&1
+# Full status e-mail at 09:30 and 16:30
+30 9,16 * * * root docker exec customer-portal-api python /app/send_full_status_email.py >> /var/log/email-full-status.log 2>&1
+
+# RAG index of past incidents / runbooks at 03:15
+15 3 * * *   root  docker exec rca-service python rag_indexer.py >> /var/log/rag-indexer.log 2>&1
+# RAG: CCTV/NVR status chunks for the portal assistant, every 5 min (only changed chunks re-embedded)
+*/5 * * * *  root  docker exec rca-service python rag_indexer.py --source nvr_status >> /var/log/rag-indexer-nvr.log 2>&1
+
+# Weekly alert-noise advice (Monday 09:00)
+0 9 * * 1    root  cd @STACK_DIR@ && docker compose --profile tools run --rm --no-deps -T zabbix-automation python analyze_alert_noise.py --advise >> /var/log/zabbix-noise-advice.log 2>&1
+
+# Host-side Zabbix helpers (host-scripts/)
+*/5 * * * *  root  /usr/bin/python3 @STACK_DIR@/host-scripts/zabbix_rca_correlate.py >> /var/log/zabbix-rca-correlate.log 2>&1
+*/15 * * * * root  /usr/bin/python3 @STACK_DIR@/host-scripts/zabbix_category_tag.py >> /var/log/zabbix-category-tag.log 2>&1
+*/15 * * * * root  /usr/bin/python3 @STACK_DIR@/host-scripts/zabbix_generate_relabel.py >> /var/log/zabbix-generate-relabel.log 2>&1
+0 4 * * *    root  /usr/bin/python3 @STACK_DIR@/host-scripts/zabbix_orphan_template_cleanup.py >> /var/log/zabbix-orphan-cleanup.log 2>&1
+
+# Stack hygiene (added after the 2026-10-16 audit)
+# Close GLPI tickets whose Zabbix problem ended without a recovery, hourly
+20 * * * *   root  docker exec glpi-webhook python /app/reconcile_tickets.py >> /var/log/glpi-ticket-reconcile.log 2>&1
+# Wrong dashboard values / stale exporters / broken backups -> Teams, daily 08:00
+0 8 * * *    root  /usr/bin/python3 @STACK_DIR@/host-scripts/stack_data_sanity.py >> /var/log/stack-data-sanity.log 2>&1
+# Default passwords, script.execute, miner processes -> Teams, every 5 min
+*/5 * * * *  root  /usr/bin/python3 @STACK_DIR@/host-scripts/stack_security_watch.py >> /var/log/stack-security-watch.log 2>&1
+
+# Device Status dashboard: copy panels from the Server/Firewall/Switch/Storage/AP dashboards
+*/15 * * * * /usr/bin/python3 /home/rajeev/zabbix-stack/host-scripts/grafana_sync_device_status.py >> /var/log/grafana-sync-device-status.log 2>&1

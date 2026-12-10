@@ -1,0 +1,5 @@
+  <!-- Sysnet portal security / Patch & Scripts events (JSON, one per line) -->
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/log/sysnet-portal/portal-security.json</location>
+  </localfile>

@@ -1,0 +1,12 @@
+# Wazuh jobs -- installed by scripts/install_wazuh.sh to /etc/cron.d/sysnet-wazuh
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Wazuh config + indexer snapshot backup, 02:30; off-host copy 02:45
+30 2 * * *    root  /bin/bash @STACK_DIR@/host-scripts/wazuh_backup.sh >> /var/log/wazuh-backup.log 2>&1
+45 2 * * *    root  /bin/bash @STACK_DIR@/host-scripts/wazuh_offhost_backup.sh >> /var/log/wazuh-offhost-backup.log 2>&1
+# Old Wazuh indices / logs cleanup, 03:15
+15 3 * * *    root  /bin/bash @STACK_DIR@/host-scripts/wazuh_log_cleanup.sh >> /var/log/wazuh-log-cleanup.log 2>&1
+# High-severity Wazuh alerts -> notifications, and Wazuh health -> Zabbix, every 2 min
+*/2 * * * *   root  /usr/bin/python3 @STACK_DIR@/host-scripts/wazuh_alert_notify.py >> /var/log/wazuh-alert-notify.log 2>&1
+*/2 * * * *   root  /usr/bin/python3 @STACK_DIR@/host-scripts/wazuh_zabbix_health.py >> /var/log/wazuh-zabbix-health.log 2>&1

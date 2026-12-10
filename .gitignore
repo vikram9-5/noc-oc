@@ -1,0 +1,40 @@
+# Secrets -- generated per host by ./install.sh, never committed
+.env
+.env.bak*
+nginx/ssl/
+nginx/.htpasswd*
+credentials.txt
+
+# Local backups made while editing on the server
+*.bak*
+*.bak-*/
+grafana/_backup-*/
+grafana/_deleted-*/
+backups/
+
+# Runtime state of host-scripts/
+.state/
+
+# Build / cache output
+__pycache__/
+*.pyc
+node_modules/
+dist/
+*.log
+
+# Generated from ADMIN_ALLOW_CIDRS by nginx/generate_admin_allow.sh
+nginx/admin-allow.conf
+
+# Sysnet Central (MeshCentral) runtime state: server PRIVATE KEYS, user DB (MFA
+# secrets), config.json with the login key, agent builds, uploaded files and
+# desktop RECORDINGS (personal data). Deploy renders config from the template.
+meshcentral/data/
+meshcentral/files/
+meshcentral/backups/
+meshcentral/recordings/
+
+# Portal -> MeshCentral service-account token and any other runtime secrets
+secrets/
+
+# One-off exports / backups
+actions-backup-*.json

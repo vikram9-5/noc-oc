@@ -1,0 +1,993 @@
+# =============================================================================
+# ZABBIX MONITORING STACK
+# One-click: ./deploy.sh
+#
+# Services:
+#   1.  postgres          – TimescaleDB (Zabbix DB)
+#   2.  zabbix-server     – Zabbix 7.4
+#   3.  zabbix-web        – Zabbix web frontend
+#   4.  zabbix-web-service– PDF/report rendering
+#   5.  zabbix-agent      – Agent for the Zabbix host itself
+#   6.  glpi-mariadb      – MariaDB (GLPI DB)
+#   7.  glpi              – GLPI helpdesk
+#   8.  glpi-webhook      – Zabbix → GLPI ticket automation
+#   8b. rca-service       – Zabbix problem → LangGraph RCA → Zabbix event message
+#   8c. searxng           – Internal metasearch for the RCA web_search fallback
+#   9.  victoriametrics   – Long-term metrics store
+#   10. grafana           – Dashboards
+#   11. vmagent           – Prometheus scraper → VictoriaMetrics
+#   12. glpi-exporter     – GLPI stats → VictoriaMetrics
+#   13. zabbix-exporter   – Zabbix item values → VictoriaMetrics
+#   14. zabbix-automation – One-shot setup (profile: tools)
+#   15. nginx-proxy       – TLS reverse proxy
+# =============================================================================
+
+# Cap container log files (5 × 20 MB = 100 MB max per container)
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+
+  # ===========================================================================
+  # 1. PostgreSQL (Zabbix Database)
+  # ===========================================================================
+  postgres:
+    image: timescale/timescaledb:2.28.3-pg15
+    container_name: zabbix-postgres
+    mem_limit: 2g
+    # Bumped from 2.0 -> 3.0: this was the hard CFS cap being hit during the
+    # portal's 5000-event queries (measured 141% CPU against a 2.0 limit --
+    # i.e. already pegged at its ceiling). Server has 8 physical cores and
+    # was sitting at ~42% idle overall, so there's real headroom for this.
+    cpus: ${POSTGRES_CPUS:-3.0}
+    logging: *default-logging
+    command: postgres -c max_connections=300 -c shared_buffers=512MB
+    environment:
+      - POSTGRES_USER=zabbix
+      - POSTGRES_PASSWORD=${ZABBIX_DB_PASSWORD:?ZABBIX_DB_PASSWORD must be set in .env - run ./generate_secrets.sh}
+      - POSTGRES_DB=zabbix
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - monitoring-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zabbix"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ===========================================================================
+  # 2. Zabbix Server
+  # ===========================================================================
+  zabbix-server:
+    image: zabbix/zabbix-server-pgsql:alpine-7.4.6
+    container_name: zabbix-server
+    mem_limit: ${ZABBIX_SERVER_MEM_LIMIT:-2g}
+    cpus: ${ZABBIX_SERVER_CPUS:-2.0}
+    logging: *default-logging
+    environment:
+      - DB_SERVER_HOST=postgres
+      - POSTGRES_USER=zabbix
+      - POSTGRES_PASSWORD=${ZABBIX_DB_PASSWORD:?ZABBIX_DB_PASSWORD must be set in .env - run ./generate_secrets.sh}
+      - POSTGRES_DB=zabbix
+      # Cache tuning
+      - ZBX_CACHESIZE=512M
+      - ZBX_HISTORYCACHESIZE=256M
+      - ZBX_HISTORYINDEXCACHESIZE=128M
+      - ZBX_TRENDCACHESIZE=128M
+      - ZBX_VALUECACHESIZE=256M
+      # ── Poller/preprocessor/worker tuning ──────────────────────────────
+      # Zabbix's defaults (5 pollers, 1 unreachable-poller, 3 preprocessors,
+      # 4 DB syncers...) are sized for a handful of hosts and fall behind
+      # ("queue backs up") once you're monitoring dozens+ hosts with SNMP/
+      # trap-heavy templates. Scaled up here for a medium NOC; override any
+      # of these in .env if you have significantly more/fewer hosts. Watch
+      # `zabbix[queue]` (see scripts/setup_queue_monitoring.py) after
+      # changing these -- that's the signal of whether they're enough.
+      - ZBX_STARTPOLLERS=${ZBX_STARTPOLLERS:-10}
+      - ZBX_STARTPOLLERSUNREACHABLE=${ZBX_STARTPOLLERSUNREACHABLE:-5}
+      # Default (3s) is too tight for a couple of flaky/slow-responding
+      # Windows agent hosts (172.16.15.5, 172.16.15.18) whose perf_counter_en
+      # checks occasionally exceed it, tripping "network error" and marking
+      # the whole host unreachable for a poll cycle -- raised stack-wide.
+      - ZBX_TIMEOUT=${ZBX_TIMEOUT:-10}
+      - ZBX_STARTTRAPPERS=${ZBX_STARTTRAPPERS:-10}
+      # 3 pingers ran ~73% busy with ~100 ICMP-checked hosts (audit 2026-10-16).
+      - ZBX_STARTPINGERS=${ZBX_STARTPINGERS:-6}
+      - ZBX_STARTDISCOVERERS=${ZBX_STARTDISCOVERERS:-3}
+      - ZBX_STARTPREPROCESSORS=${ZBX_STARTPREPROCESSORS:-6}
+      - ZBX_STARTDBSYNCERS=${ZBX_STARTDBSYNCERS:-6}
+      - ZBX_STARTHTTPPOLLERS=${ZBX_STARTHTTPPOLLERS:-2}
+      - ZBX_STARTTIMERS=${ZBX_STARTTIMERS:-2}
+      - ZBX_STARTESCALATORS=${ZBX_STARTESCALATORS:-2}
+      - ZBX_STARTLLDPROCESSORS=${ZBX_STARTLLDPROCESSORS:-4}
+      - ZBX_STARTALERTERS=${ZBX_STARTALERTERS:-3}
+      # VMware collector: without at least one, every vmware.* item (the
+      # "VMware Hypervisor" template on SGT-SRV-ESX01) fails with 'No
+      # "vmware collector" processes started'.
+      - ZBX_STARTVMWARECOLLECTORS=${ZBX_STARTVMWARECOLLECTORS:-1}
+      # Web service for PDF reports
+      - ZBX_WEBSERVICEURL=http://zabbix-web-service:10053/report
+      # Native connector streams item values into VictoriaMetrics
+      - ZBX_STARTCONNECTORS=1
+      # FIX: was missing entirely -- zabbix-server (not zabbix-web) is what
+      # resolves {EVENT.DATE}/{EVENT.TIME} macros when running actions (e.g.
+      # the GLPI webhook script), using its own OS clock. Without this it
+      # defaulted to UTC, so every GLPI ticket's reported event time was off
+      # by the UTC/IST offset even though the ticket's own creation
+      # timestamp (from GLPI/PHP) was correct.
+      - TZ=${TIMEZONE:-Asia/Kolkata}
+      # SECURITY: global scripts (frontend "Execute now" / script.execute API)
+      # were used on 2026-10-15 to drop a cryptominer into this container and
+      # push the dropper to every agent host. Keep disabled; GLPI/RCA actions
+      # are webhook media types and are not affected.
+      - ZBX_ENABLEGLOBALSCRIPTS=${ZBX_ENABLEGLOBALSCRIPTS:-0}
+      # Read traps written by the zabbix-snmptraps container. Without this the
+      # trap file kept growing and Zabbix never processed a single trap.
+      - ZBX_ENABLE_SNMP_TRAPS=true
+    volumes:
+      - snmptraps:/var/lib/zabbix/snmptraps:ro
+    ports:
+      - "10051:10051"
+    networks:
+      - monitoring-net
+    # Lets this container reach the underlying VM/host itself (not just
+    # other containers) at the name "host.docker.internal" -- used to poll
+    # a native zabbix-agent2 installed directly on the VM (see
+    # host-agent/install_host_agent.sh). Requires Docker Engine 20.10+
+    # (works on plain Linux too, not just Docker Desktop).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+      # Sinkhole for the 2026-10-15 miner dropper host (also block it at the
+      # perimeter firewall / DNS -- this only covers this container).
+      - "livehealthuser.s3.amazonaws.com:0.0.0.0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "zabbix_server -R diaginfo 2>/dev/null | head -1 || exit 0"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  # ===========================================================================
+  # 2b. SNMP trap receiver (UDP 162 -> trap file read by zabbix-server)
+  # ===========================================================================
+  zabbix-snmptraps:
+    image: zabbix/zabbix-snmptraps:alpine-7.4.6
+    container_name: zabbix-snmptraps
+    logging: *default-logging
+    environment:
+      - TZ=${TIMEZONE:-Asia/Kolkata}
+    volumes:
+      - snmptraps:/var/lib/zabbix/snmptraps
+    ports:
+      - "162:1162/udp"
+    networks:
+      - monitoring-net
+    restart: unless-stopped
+
+  # ===========================================================================
+  # 3. Zabbix Web Frontend
+  # ===========================================================================
+  zabbix-web:
+    image: zabbix/zabbix-web-nginx-pgsql:alpine-7.4.6
+    container_name: zabbix-web
+    mem_limit: 768m
+    cpus: 1.0
+    logging: *default-logging
+    environment:
+      - DB_SERVER_HOST=postgres
+      - POSTGRES_USER=zabbix
+      - POSTGRES_PASSWORD=${ZABBIX_DB_PASSWORD:?ZABBIX_DB_PASSWORD must be set in .env - run ./generate_secrets.sh}
+      - POSTGRES_DB=zabbix
+      - ZBX_SERVER_HOST=zabbix-server
+      - PHP_TZ=${TIMEZONE:-Asia/Kolkata}
+    networks:
+      - monitoring-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      zabbix-server:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ===========================================================================
+  # 4. Zabbix Web Service (PDF Reports)
+  # ===========================================================================
+  zabbix-web-service:
+    image: zabbix/zabbix-web-service:alpine-7.4.6
+    container_name: zabbix-web-service
+    mem_limit: 512m
+    cpus: 0.5
+    logging: *default-logging
+    networks:
+      - monitoring-net
+    depends_on:
+      zabbix-web:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ===========================================================================
+  # 5. Zabbix Agent2 (monitors the Zabbix host itself)
+  # ===========================================================================
+  zabbix-agent:
+    image: zabbix/zabbix-agent2:alpine-7.4.6
+    container_name: zabbix-agent
+    mem_limit: 128m
+    cpus: 0.25
+    logging: *default-logging
+    environment:
+      - ZBX_SERVER_HOST=zabbix-server
+      - ZBX_HOSTNAME=zabbix-server
+    networks:
+      - monitoring-net
+    depends_on:
+      zabbix-server:
+        condition: service_started
+    restart: unless-stopped
+
+  # ===========================================================================
+  # 6. GLPI MariaDB
+  # ===========================================================================
+  glpi-mariadb:
+    image: mariadb:10.11.9
+    container_name: glpi-mariadb
+    mem_limit: 1g
+    cpus: 1.0
+    logging: *default-logging
+    environment:
+      - MARIADB_ROOT_PASSWORD=${GLPI_DB_ROOT_PASSWORD:?GLPI_DB_ROOT_PASSWORD must be set in .env - run ./generate_secrets.sh}
+      - MARIADB_DATABASE=glpi
+      - MARIADB_USER=${GLPI_USER:-glpi}
+      - MARIADB_PASSWORD=${GLPI_DB_PASSWORD:?GLPI_DB_PASSWORD must be set in .env - run ./generate_secrets.sh}
+      # FIX: was missing entirely -- MariaDB's NOW()/CURRENT_TIMESTAMP follow
+      # the container's OS timezone (session time_zone defaults to SYSTEM),
+      # which without this defaulted to UTC.
+      - TZ=${TIMEZONE:-Asia/Kolkata}
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - glpi_mariadb_data:/var/lib/mysql
+    networks:
+      - helpdesk-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ===========================================================================
+  # 7. GLPI Helpdesk
+  # ===========================================================================
+  glpi:
+    # FIX (was broken -- pull would always fail): the correct official
+    # image is "glpi/glpi", NOT "glpi/glpi-project" (that repo doesn't
+    # exist on Docker Hub at all). Verified against
+    # https://github.com/glpi-project/docker-images and
+    # https://hub.docker.com/r/glpi/glpi/tags
+    image: glpi/glpi:10.0.26
+    container_name: glpi
+    mem_limit: 768m
+    cpus: 1.0
+    logging: *default-logging
+    environment:
+      - TIMEZONE=${TIMEZONE:-Asia/Kolkata}
+      # FIX: these 5 vars are REQUIRED for GLPI to auto-install/auto-connect
+      # to its database. Without ALL five, the official image disables
+      # auto-install entirely and just shows the manual setup wizard --
+      # meaning glpi-webhook/glpi-exporter (which assume a working GLPI API
+      # from first boot) would never actually work. They were missing here.
+      - GLPI_DB_HOST=glpi-mariadb
+      - GLPI_DB_PORT=3306
+      - GLPI_DB_NAME=glpi
+      - GLPI_DB_USER=glpi
+      - GLPI_DB_PASSWORD=${GLPI_DB_PASSWORD:?GLPI_DB_PASSWORD must be set in .env - run ./generate_secrets.sh}
+    volumes:
+      # FIX: the official glpi/glpi image's data volume is /var/glpi, NOT
+      # /var/www/html/glpi (that path was for the old diouxx/glpi image
+      # this stack no longer uses).
+      - glpi_data:/var/glpi
+      # FIX: TIMEZONE env var above does nothing -- the image's entrypoint
+      # never reads it, so PHP stayed on date.timezone=UTC regardless,
+      # making ticket timestamps wrong by the UTC/IST offset. Force it
+      # directly (see glpi-config/timezone.ini for details).
+      - ./glpi-config/timezone.ini:/usr/local/etc/php/conf.d/zz-timezone.ini:ro
+    networks:
+      - helpdesk-net
+    depends_on:
+      glpi-mariadb:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80/"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  # ===========================================================================
+  # 8. GLPI Integration / Webhook Server
+  #    Routes Zabbix alerts → GLPI tickets with full lifecycle management
+  # ===========================================================================
+  glpi-webhook:
+    build:
+      context: ./zabbix-glpi-integration
+      dockerfile: Dockerfile
+    image: zabbix-glpi-integration:latest
+    container_name: glpi-webhook
+    mem_limit: 512m
+    cpus: 0.5
+    logging: *default-logging
+    environment:
+      - GLPI_URL=http://glpi:80/apirest.php
+      - GLPI_USER=${GLPI_USER:-glpi}
+      - GLPI_PASSWORD=${GLPI_PASSWORD:-glpi}
+      - GLPI_APP_TOKEN=${GLPI_APP_TOKEN:-}
+      - GLPI_USER_TOKEN=${GLPI_USER_TOKEN:-}
+      - GLPI_ENTITY_ID=${GLPI_ENTITY_ID:-0}
+      # Zabbix host group -> GLPI entity for per-customer tickets ("GroupA=1,GroupB=2")
+      - GLPI_ENTITY_MAP=${GLPI_ENTITY_MAP:-}
+      - ZABBIX_URL=http://zabbix-web:8080/api_jsonrpc.php
+      - ZABBIX_USER=${ZABBIX_USER:-Admin}
+      - ZABBIX_PASSWORD=${ZABBIX_PASSWORD:?ZABBIX_PASSWORD must be set in .env - run ./generate_secrets.sh}
+      - WEBHOOK_PORT=5002
+      - WEBHOOK_HOST=0.0.0.0
+      - DATABASE_PATH=/data/zabbix_glpi.db
+      - TZ=${TIMEZONE:-Asia/Kolkata}
+      # Raised from the 300s (5 min) code default: DB01's IIS/MySQL checks
+      # flap on an exact 10-min cycle (confirmed from real ticket timestamps
+      # -- new ticket every 14:53/15:03/15:13/...), which is longer than a
+      # 5-min cooldown, so every flap created a brand-new ticket instead of
+      # reopening the recent one (~450+ duplicate tickets/day from this one
+      # host alone). 1800s comfortably covers that cycle while still letting
+      # genuinely new incidents (>30 min after the last one closed) get their
+      # own ticket.
+      - DEDUP_COOLDOWN_SECONDS=${DEDUP_COOLDOWN_SECONDS:-1800}
+      # ticket_classifier.py (AI triage of human-raised tickets, host cron)
+      - OLLAMA_URL=http://ollama:11434
+      - LLM_MODEL=${LLM_MODEL:-qwen2.5:3b-instruct-q4_K_M}
+      - LLM_NUM_CTX=${LLM_NUM_CTX:-4096}
+      - TRIAGE_ENABLED=${TRIAGE_ENABLED:-true}
+    volumes:
+      - glpi_integration_data:/data
+    # Port 5002 is NOT exposed to the host – Nginx routes /webhook/ internally
+    networks:
+      - monitoring-net
+      - helpdesk-net
+    depends_on:
+      zabbix-web:
+        condition: service_healthy
+      glpi:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ===========================================================================
+  # 8b. RCA Service – Zabbix problem -> LangGraph (history/trends context +
+  #     local Ollama LLM) -> RCA message posted back onto the event via the
+  #     Zabbix API, so it shows up in Monitoring > Problems > Messages.
+  #     Wired up by scripts/setup_rca_webhook.py (RCA_ENABLED=false in .env
+  #     skips it). Shares the ollama container/model with the portal assistant.
+  # ===========================================================================
+  rca-service:
+    build:
+      context: ./rca-service
+      dockerfile: Dockerfile
+    image: rca-service:latest
+    container_name: rca-service
+    # 256m -> 384m: the nightly RAG indexer (rag_indexer.py) runs inside this
+    # container via `docker exec`, alongside gunicorn.
+    mem_limit: 384m
+    cpus: 0.5
+    logging: *default-logging
+    environment:
+      - ZABBIX_URL=http://zabbix-web:8080/api_jsonrpc.php
+      - ZABBIX_USER=${ZABBIX_USER:-Admin}
+      - ZABBIX_PASSWORD=${ZABBIX_PASSWORD:?ZABBIX_PASSWORD must be set in .env - run ./generate_secrets.sh}
+      - ZABBIX_DB_HOST=postgres
+      - ZABBIX_DB_PORT=5432
+      - ZABBIX_DB_NAME=zabbix
+      - ZABBIX_DB_USER=zabbix
+      - ZABBIX_DB_PASSWORD=${ZABBIX_DB_PASSWORD:?ZABBIX_DB_PASSWORD must be set in .env - run ./generate_secrets.sh}
+      - OLLAMA_URL=http://ollama:11434
+      # Same model + context size as the portal (LLM_MODEL / LLM_NUM_CTX) so
+      # Ollama never has to swap or reload it between the two callers.
+      - RCA_MODEL=${LLM_MODEL:-qwen2.5:3b-instruct-q4_K_M}
+      - RCA_NUM_CTX=${LLM_NUM_CTX:-4096}
+      - RCA_HISTORY_LOOKBACK_HOURS=${RCA_HISTORY_LOOKBACK_HOURS:-2}
+      - RCA_PAST_PROBLEMS_DAYS=${RCA_PAST_PROBLEMS_DAYS:-7}
+      - RCA_TRIGGER_COOLDOWN_HOURS=${RCA_TRIGGER_COOLDOWN_HOURS:-24}
+      # RAG: similar past incidents from the pgvector "rag" database (same
+      # Postgres server, separate database + user). RAG_ENABLED=false makes
+      # the RCA pipeline behave exactly as before.
+      - RAG_ENABLED=${RAG_ENABLED:-true}
+      - RAG_DB_NAME=${RAG_DB_NAME:-rag}
+      - RAG_DB_USER=rag_user
+      - RAG_DB_PASSWORD=${RAG_DB_PASSWORD:?RAG_DB_PASSWORD must be set in .env}
+      - RAG_EMBED_MODEL=${RAG_EMBED_MODEL:-embeddinggemma}
+      - RAG_TOP_K=${RAG_TOP_K:-4}
+      - RAG_MIN_SIMILARITY=${RAG_MIN_SIMILARITY:-0.3}
+      - RAG_RCA_MIN_SIMILARITY=${RAG_RCA_MIN_SIMILARITY:-0.62}
+      # Web search fallback through the internal SearXNG: only when RAG found
+      # no similar incident, with host names/IPs stripped from the query.
+      # false makes the pipeline behave exactly as before.
+      - WEB_SEARCH_ENABLED=${WEB_SEARCH_ENABLED:-false}
+      - SEARXNG_URL=http://searxng:8080
+      - WEB_SEARCH_TOP_K=${WEB_SEARCH_TOP_K:-3}
+      - WEBHOOK_PORT=5003
+      - WEBHOOK_HOST=0.0.0.0
+    volumes:
+      # Team runbooks (*.md / *.txt) indexed into RAG by rag_indexer.py.
+      - ./rag-runbooks:/app/runbooks:ro
+      # Customer portal's SOP library (portal.db + sops/*.pdf), read-only,
+      # for rag_indexer.py's "sop" source.
+      - portal_data:/portal-data:ro
+    # Port 5003 is NOT exposed to the host -- only the zabbix-server
+    # container calls it, over the internal monitoring-net.
+    networks:
+      - monitoring-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      zabbix-web:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ===========================================================================
+  # 8c. SearXNG – metasearch for rca-service's web_search fallback
+  #     Internal only: no published port and no nginx route.
+  # ===========================================================================
+  searxng:
+    image: searxng/searxng:2026.10.29-c15647b5a
+    container_name: searxng
+    mem_limit: 256m
+    cpus: 0.5
+    logging: *default-logging
+    environment:
+      - SEARXNG_SECRET=${SEARXNG_SECRET:?SEARXNG_SECRET must be set in .env - run ./generate_secrets.sh}
+      - SEARXNG_BASE_URL=http://searxng:8080/
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    networks:
+      - monitoring-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # ===========================================================================
+  # 9. VictoriaMetrics – long-term metrics storage
+  #    Port 8428 is NOT exposed to the host; accessible via /vm/ through Nginx
+  # ===========================================================================
+  victoriametrics:
+    image: victoriametrics/victoria-metrics:v1.104.0
+    container_name: victoriametrics
+    mem_limit: 2g
+    cpus: 2.0
+    logging: *default-logging
+    volumes:
+      - victoriametrics_data:/victoria-metrics-data
+      - ./vmagent/relabel.yml:/etc/victoriametrics/relabel.yml:ro
+    # port 8428 intentionally NOT published to host (use nginx /vm/)
+    networks:
+      - monitoring-net
+    restart: unless-stopped
+    command:
+      - '-storageDataPath=/victoria-metrics-data'
+      - '-retentionPeriod=1y'
+      - '-search.disableAutoCacheReset=true'
+      - '-relabelConfig=/etc/victoriametrics/relabel.yml'
+      - '-deleteAuthKey=${VM_DELETE_AUTH_KEY:?VM_DELETE_AUTH_KEY must be set in .env - run ./generate_secrets.sh}'
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8428/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # ===========================================================================
+  # 10. Grafana – dashboards
+  # ===========================================================================
+  grafana:
+    image: grafana/grafana:11.3.2
+    container_name: grafana
+    mem_limit: 1g
+    cpus: 1.0
+    logging: *default-logging
+    environment:
+      # Admin credentials
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD must be set in .env - run ./generate_secrets.sh}
+      # Server / Nginx sub-path
+      - GF_SECURITY_COOKIE_SECURE=true   # Grafana is only served over HTTPS (nginx)
+      - GF_SERVER_HTTP_ADDR=0.0.0.0
+      - GF_SERVER_HTTP_PORT=3000
+      - GF_SERVER_ROOT_URL=https://${SERVER_IP:-localhost}/grafana/
+      - GF_SERVER_SERVE_FROM_SUB_PATH=true
+      # Plugins auto-installed on first start
+      - GF_INSTALL_PLUGINS=alexanderzobnin-zabbix-app,grafana-clock-panel
+      - GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=alexanderzobnin-zabbix-datasource
+      # Credentials passed through to datasource provisioning YAML
+      - ZABBIX_USER=${ZABBIX_USER:-Admin}
+      - ZABBIX_PASSWORD=${ZABBIX_PASSWORD:?ZABBIX_PASSWORD must be set in .env - run ./generate_secrets.sh}
+      # Internal metrics scraping (vmagent pulls from /grafana/metrics)
+      - GF_METRICS_ENABLED=true
+      - GF_METRICS_BASIC_AUTH_USERNAME=${GRAFANA_ADMIN_USER:-admin}
+      - GF_METRICS_BASIC_AUTH_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD must be set in .env - run ./generate_secrets.sh}
+      - TZ=${TIMEZONE:-Asia/Kolkata}
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+    networks:
+      - monitoring-net
+    depends_on:
+      victoriametrics:
+        condition: service_healthy
+      zabbix-web:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ===========================================================================
+  # 11. VMAgent – scrapes internal metrics → VictoriaMetrics
+  # ===========================================================================
+  vmagent:
+    image: victoriametrics/vmagent:v1.104.0
+    container_name: vmagent
+    mem_limit: 512m
+    cpus: 0.5
+    logging: *default-logging
+    environment:
+      # Expose Grafana admin password so scrape.yml can use it via env expansion
+      - GRAFANA_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD must be set in .env - run ./generate_secrets.sh}
+      - GRAFANA_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+    volumes:
+      - ./vmagent/scrape.yml:/etc/vmagent/scrape.yml:ro
+      - vmagent_data:/vmagentdata
+    command:
+      - '-promscrape.config=/etc/vmagent/scrape.yml'
+      - '-remoteWrite.url=http://victoriametrics:8428/api/v1/write'
+      - '-promscrape.config.strictParse=false'
+    networks:
+      - monitoring-net
+    depends_on:
+      victoriametrics:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ===========================================================================
+  # 12. GLPI Exporter – GLPI ticket stats → VictoriaMetrics
+  # ===========================================================================
+  glpi-exporter:
+    build:
+      context: ./glpi-exporter
+      dockerfile: Dockerfile
+    image: glpi-exporter:latest
+    container_name: glpi-exporter
+    mem_limit: 256m
+    cpus: 0.25
+    logging: *default-logging
+    environment:
+      - GLPI_URL=http://glpi:80/apirest.php
+      - GLPI_USER=${GLPI_USER:-glpi}
+      - GLPI_PASSWORD=${GLPI_PASSWORD:-glpi}
+      - GLPI_APP_TOKEN=${GLPI_APP_TOKEN:-}
+      - GLPI_USER_TOKEN=${GLPI_USER_TOKEN:-}
+      - VM_URL=http://victoriametrics:8428
+      - EXPORT_INTERVAL=30
+      - TZ=${TIMEZONE:-Asia/Kolkata}
+    networks:
+      - monitoring-net
+      - helpdesk-net
+    depends_on:
+      glpi:
+        condition: service_healthy
+      victoriametrics:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ===========================================================================
+  # 13. Zabbix Exporter – Zabbix item values → VictoriaMetrics
+  # ===========================================================================
+  zabbix-exporter:
+    build:
+      context: ./zabbix-exporter
+      dockerfile: Dockerfile
+    image: zabbix-exporter:latest
+    container_name: zabbix-exporter
+    mem_limit: 256m
+    cpus: 0.25
+    logging: *default-logging
+    environment:
+      - ZABBIX_URL=http://zabbix-web:8080/api_jsonrpc.php
+      - ZABBIX_USER=${ZABBIX_USER:-Admin}
+      - ZABBIX_PASSWORD=${ZABBIX_PASSWORD:?ZABBIX_PASSWORD must be set in .env - run ./generate_secrets.sh}
+      - VM_URL=http://victoriametrics:8428
+      - EXPORT_INTERVAL=60
+      - TZ=${TIMEZONE:-Asia/Kolkata}
+    networks:
+      - monitoring-net
+    depends_on:
+      zabbix-web:
+        condition: service_healthy
+      victoriametrics:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ===========================================================================
+  # 14. Zabbix Automation (one-shot, profile: tools)
+  #     Does NOT start with a normal `docker compose up -d`.
+  #     deploy.sh calls it automatically after the stack is healthy.
+  #     To run manually: docker compose run --rm zabbix-automation
+  # ===========================================================================
+  zabbix-automation:
+    build:
+      context: ./scripts
+      dockerfile: Dockerfile
+    image: zabbix-automation:latest
+    container_name: zabbix-automation
+    mem_limit: 256m
+    cpus: 0.5
+    logging: *default-logging
+    environment:
+      - ZABBIX_URL=http://zabbix-web:8080/api_jsonrpc.php
+      - ZABBIX_USER=${ZABBIX_USER:-Admin}
+      - ZABBIX_PASSWORD=${ZABBIX_PASSWORD:?ZABBIX_PASSWORD must be set in .env - run ./generate_secrets.sh}
+      - HISTORY_RETENTION_DAYS=${HISTORY_RETENTION_DAYS:-365}
+      - TRENDS_RETENTION_DAYS=${TRENDS_RETENTION_DAYS:-365}
+      - EVENTS_RETENTION_DAYS=${EVENTS_RETENTION_DAYS:-365}
+      - TIMESCALEDB_RETENTION=${TIMESCALEDB_RETENTION:-true}
+      - QUEUE_WARN_THRESHOLD=${QUEUE_WARN_THRESHOLD:-100}
+      - QUEUE_WARN_PERIOD=${QUEUE_WARN_PERIOD:-5m}
+      - ALERT_ZABBIX_USER=${ALERT_ZABBIX_USER:-Admin}
+      - ALERT_WARNING_REPEAT_MIN=${ALERT_WARNING_REPEAT_MIN:-60}
+      - ALERT_CRITICAL_REPEAT_MIN=${ALERT_CRITICAL_REPEAT_MIN:-15}
+      - SUSTAINED_WINDOW=${SUSTAINED_WINDOW:-5m}
+      - CORRELATION_ENABLED=${CORRELATION_ENABLED:-false}
+      - ALERT_MAIL_DELAY=${ALERT_MAIL_DELAY:-5m}
+      - THRESHOLD_CPU=${THRESHOLD_CPU:-80,90,95}
+      - THRESHOLD_MEMORY=${THRESHOLD_MEMORY:-75,85,90}
+      - THRESHOLD_DISK=${THRESHOLD_DISK:-85,90,95}
+      - THRESHOLD_SUSTAIN=${THRESHOLD_SUSTAIN:-30m}
+      - THRESHOLD_RECOVER=${THRESHOLD_RECOVER:-10m}
+      - NVR_ISAPI_HOSTS=${NVR_ISAPI_HOSTS:-}
+      - NVR_ISAPI_USER=${NVR_ISAPI_USER:-}
+      - NVR_ISAPI_PASSWORD=${NVR_ISAPI_PASSWORD:-}
+      - NVR_ISAPI_PORT=${NVR_ISAPI_PORT:-80}
+      - ANALYZE_DAYS=${ANALYZE_DAYS:-30}
+      - ANALYZE_TOP_N=${ANALYZE_TOP_N:-20}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_FROM=${SMTP_FROM:-}
+      - ALERT_EMAIL_TO=${ALERT_EMAIL_TO:-}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+      - HOST_VM_NAME=${HOST_VM_NAME:-Docker Host VM}
+      - GLPI_APP_TOKEN=${GLPI_APP_TOKEN:-}
+      - GLPI_USER_TOKEN=${GLPI_USER_TOKEN:-}
+      - RCA_ENABLED=${RCA_ENABLED:-true}
+      # analyze_alert_noise.py --advise (local LLM suggestions -> Teams)
+      - OLLAMA_URL=http://ollama:11434
+      - LLM_MODEL=${LLM_MODEL:-qwen2.5:3b-instruct-q4_K_M}
+      - LLM_NUM_CTX=${LLM_NUM_CTX:-4096}
+      - TEAMS_WEBHOOK_URL=${TEAMS_WEBHOOK_URL:-}
+      - RCA_MIN_SEVERITY=${RCA_MIN_SEVERITY:-3}
+    volumes:
+      - ./zabbix-glpi-integration/zabbix_mediatype_glpi.js:/app/zabbix_mediatype_glpi.js:ro
+      - ./rca-service/zabbix_mediatype_rca.js:/app/zabbix_mediatype_rca.js:ro
+    networks:
+      - monitoring-net
+    profiles: ["tools"]
+
+  # ===========================================================================
+  # 16a. Ollama – local LLM for the portal's AI Assistant (CPU only)
+  # ===========================================================================
+  # Internal only (no published port). Model is pulled once into the volume:
+  #   docker exec ollama ollama pull qwen2.5:3b-instruct-q4_K_M
+  # qwen2.5 3B Q4 needs ~2.2GB RAM; cpus caps it so Zabbix/Postgres keep
+  # headroom while it generates.
+  ollama:
+    image: ollama/ollama:0.40.3
+    container_name: ollama
+    mem_limit: ${OLLAMA_MEM_LIMIT:-4g}
+    cpus: ${OLLAMA_CPUS:-4}
+    # 2026-12-03 (4 vCPU host): when CPU is short, Ollama wins over Zabbix/Grafana
+    # (default share is 1024). Idle CPU is still used by everyone.
+    cpu_shares: 4096
+    logging: *default-logging
+    environment:
+      # 2 slots: assistant keeps its cached system prompt + tools (~2000 tokens)
+      # even after an RCA/report/triage call; with 1 slot every other call
+      # evicted it and the next question re-read the whole prompt (~1 min).
+      - OLLAMA_NUM_PARALLEL=2
+      # 3 = the chat model (qwen2.5 3B), the assistant's 1.5B tool picker and
+      # the RAG embedding model (embeddinggemma, ~0.6 GB). With fewer, a RAG
+      # lookup or assistant call unloads another model and the next call waits
+      # for it to reload.
+      - OLLAMA_MAX_LOADED_MODELS=3
+      - OLLAMA_KEEP_ALIVE=30m
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - monitoring-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ===========================================================================
+  # 16. Customer Reporting Portal – API (FastAPI)
+  # ===========================================================================
+  customer-portal-api:
+    build:
+      context: ./customer-portal/api
+      dockerfile: Dockerfile
+    image: customer-portal-api:latest
+    container_name: customer-portal-api
+    mem_limit: 512m
+    cpus: 0.5
+    logging: *default-logging
+    environment:
+      - SERVER_IP=${SERVER_IP:-localhost}
+      - ZABBIX_URL=http://zabbix-web:8080/api_jsonrpc.php
+      - ZABBIX_USER=${ZABBIX_USER:-Admin}
+      - ZABBIX_PASSWORD=${ZABBIX_PASSWORD:?ZABBIX_PASSWORD must be set in .env - run ./generate_secrets.sh}
+      - GLPI_URL=http://glpi:80/apirest.php
+      - GLPI_USER=${GLPI_USER:-glpi}
+      - GLPI_PASSWORD=${GLPI_PASSWORD:-glpi}
+      - GLPI_APP_TOKEN=${GLPI_APP_TOKEN:-}
+      - GLPI_USER_TOKEN=${GLPI_USER_TOKEN:-}
+      - VM_URL=http://victoriametrics:8428
+      - SECRET_KEY=${PORTAL_SECRET_KEY:?PORTAL_SECRET_KEY must be set in .env - run ./generate_secrets.sh (this signs customer login sessions; a known default would let anyone forge a login)}
+      - PORTAL_ADMIN_EMAIL=${PORTAL_ADMIN_EMAIL:-admin@monitoring.local}
+      - PORTAL_ADMIN_PASSWORD=${PORTAL_ADMIN_PASSWORD:?PORTAL_ADMIN_PASSWORD must be set in .env - run ./generate_secrets.sh}
+      - PORTAL_COMPANY_NAME=${PORTAL_COMPANY_NAME:-Monitoring Portal}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_FROM=${SMTP_FROM:-}
+      - STATUS_REPORT_EMAILS=${STATUS_REPORT_EMAILS:-}
+      - SMTP_TLS_NAME=${SMTP_TLS_NAME:-}
+      - TEAMS_WEBHOOK_URL=${TEAMS_WEBHOOK_URL:-}
+      - TEAMS_REPORT_EXCLUDE_TENANTS=${TEAMS_REPORT_EXCLUDE_TENANTS:-}
+      - LLM_ENABLED=${LLM_ENABLED:-true}
+      - OLLAMA_URL=http://ollama:11434
+      - LLM_MODEL=${LLM_MODEL:-qwen2.5:3b-instruct-q4_K_M}
+      - LLM_NUM_CTX=${LLM_NUM_CTX:-4096}
+      - LLM_REPORT_TIMEOUT_SECONDS=${LLM_REPORT_TIMEOUT_SECONDS:-120}
+      # 2026-12-03: assistant only picks a tool (data tools are return_direct),
+      # so a smaller/faster model is enough; RCA + report summaries keep LLM_MODEL.
+      - ASSISTANT_LLM_MODEL=${ASSISTANT_LLM_MODEL:-qwen2.5:1.5b-instruct-q4_K_M}
+      # Assistant's search_knowledge tool asks rca-service, which owns the
+      # RAG store. Blank disables the tool.
+      - RAG_SEARCH_URL=${RAG_SEARCH_URL:-http://rca-service:5003/rag/search}
+      # Admin-only web_search tool (rca-service redacts, SearXNG searches).
+      # Blank removes the tool; rca-service's WEB_SEARCH_ENABLED also gates it.
+      - WEB_SEARCH_URL=${PORTAL_WEB_SEARCH_URL:-http://rca-service:5003/web/search}
+      # Wazuh SIEM onboarding page (/portal/wazuh). Wazuh POC runs from
+      # /opt/wazuh-poc; its manager/indexer join monitoring-net. Blank = page off.
+      - WAZUH_API_URL=https://wazuh.manager:55000
+      - WAZUH_API_USER=${PORTAL_WAZUH_API_USER:-}
+      - WAZUH_API_PASSWORD=${PORTAL_WAZUH_API_PASSWORD:-}
+      - WAZUH_INDEXER_URL=https://wazuh.indexer:9200
+      - WAZUH_INDEXER_USER=${PORTAL_WAZUH_INDEXER_USER:-}
+      - WAZUH_INDEXER_PASSWORD=${PORTAL_WAZUH_INDEXER_PASSWORD:-}
+      - WAZUH_MANAGER_ADDRESS=${WAZUH_MANAGER_ADDRESS:-}
+      - WAZUH_ENROLL_PASSWORD=${WAZUH_ENROLL_PASSWORD:-}
+      - WAZUH_AGENT_VERSION=${WAZUH_AGENT_VERSION:-4.14.11}
+      - WAZUH_DASHBOARD_URL=https://${SERVER_IP:-localhost}/wazuh/
+      # 2026-12-10 Patch & Scripts page: MeshCentral (Sysnet Central) login token of the
+      # limited portal-automation account; file is root-only on the host, mounted read-only.
+      - MESH_CONTROL_URL=ws://meshcentral:4430/mesh/control.ashx
+      - MESH_TOKEN_FILE=/run/secrets/mesh-token.json
+      - TZ=${TIMEZONE:-Asia/Kolkata}
+    volumes:
+      - portal_data:/data
+      - ./secrets/mesh-portal-token.json:/run/secrets/mesh-token.json:ro
+      # 2026-12-10 audit P1: security events (JSON) for the host Wazuh agent
+      - /var/log/sysnet-portal:/var/log/sysnet
+    networks:
+      - monitoring-net
+      - helpdesk-net
+    depends_on:
+      zabbix-web:
+        condition: service_healthy
+      glpi:
+        condition: service_healthy
+      victoriametrics:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  # ===========================================================================
+  # 17. Customer Reporting Portal – UI (React SPA)
+  # ===========================================================================
+  customer-portal-ui:
+    build:
+      context: ./customer-portal/ui
+      dockerfile: Dockerfile
+    image: customer-portal-ui:latest
+    container_name: customer-portal-ui
+    mem_limit: 128m
+    cpus: 0.25
+    logging: *default-logging
+    networks:
+      - monitoring-net
+    depends_on:
+      customer-portal-api:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:80/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # ===========================================================================
+  # 15. Nginx Reverse Proxy – TLS termination
+  # ===========================================================================
+  nginx-proxy:
+    image: nginx:1.27-alpine
+    container_name: nginx-proxy
+    mem_limit: 256m
+    cpus: 0.5
+    logging: *default-logging
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/ssl:/etc/nginx/ssl:ro
+      - ./nginx/.htpasswd-vm:/etc/nginx/.htpasswd-vm:ro
+      # Admin-UI source allowlist (generated from ADMIN_ALLOW_CIDRS by
+      # nginx/generate_admin_allow.sh; install.sh runs it).
+      - ./nginx/admin-allow.conf:/etc/nginx/admin-allow.conf:ro
+    networks:
+      - monitoring-net
+      - helpdesk-net
+    depends_on:
+      zabbix-web:
+        condition: service_healthy
+      glpi:
+        condition: service_healthy
+      grafana:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:80/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  # ===========================================================================
+  # 18. RDP gateway (Apache Guacamole) -- added 2026-12-10, linked from GLPI assets
+  #     Internal only: no published ports; reached via nginx /guacamole/ (admin allowlist)
+  # ===========================================================================
+  guac-db:
+    image: postgres:15-alpine
+    container_name: guac-db
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.25
+    logging: *default-logging
+    environment:
+      POSTGRES_DB: guacamole_db
+      POSTGRES_USER: guacamole_user
+      POSTGRES_PASSWORD: ${GUAC_DB_PASSWORD}
+    volumes:
+      - guac_db_data:/var/lib/postgresql/data
+      - ./guacamole/initdb.sql:/docker-entrypoint-initdb.d/initdb.sql:ro
+    networks:
+      - monitoring-net
+
+  guacd:
+    image: guacamole/guacd:1.5.5
+    container_name: guacd
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 1.0
+    logging: *default-logging
+    networks:
+      - monitoring-net
+
+  guacamole:
+    image: guacamole/guacamole:1.5.5
+    container_name: guacamole
+    restart: unless-stopped
+    mem_limit: 768m
+    cpus: 1.0
+    logging: *default-logging
+    depends_on:
+      - guac-db
+      - guacd
+    environment:
+      GUACD_HOSTNAME: guacd
+      POSTGRESQL_HOSTNAME: guac-db
+      POSTGRESQL_DATABASE: guacamole_db
+      POSTGRESQL_USER: guacamole_user
+      POSTGRESQL_PASSWORD: ${GUAC_DB_PASSWORD}
+      TOTP_ENABLED: "true"
+      REMOTE_IP_VALVE_ENABLED: "true"
+    networks:
+      - monitoring-net
+
+  # ===========================================================================
+  # 19. Remote support (MeshCentral) -- added 2026-12-10. Agent-based remote desktop/terminal/files.
+  #     Internal only: no published ports; web + agents via nginx /mesh/ (TLS offload).
+  # ===========================================================================
+  meshcentral:
+    image: ghcr.io/ylianst/meshcentral:latest
+    container_name: meshcentral
+    restart: unless-stopped
+    mem_limit: 768m
+    cpus: 1.0
+    logging: *default-logging
+    volumes:
+      - ./meshcentral/data:/opt/meshcentral/meshcentral-data
+      - ./meshcentral/files:/opt/meshcentral/meshcentral-files
+      - ./meshcentral/backups:/opt/meshcentral/meshcentral-backups
+      - ./meshcentral/recordings:/opt/meshcentral/meshcentral-recordings
+    networks:
+      - monitoring-net
+
+# =============================================================================
+# Networks
+# =============================================================================
+networks:
+  monitoring-net:
+    driver: bridge
+    name: monitoring-net
+  helpdesk-net:
+    driver: bridge
+    name: helpdesk-net
+
+# =============================================================================
+# Volumes
+# =============================================================================
+volumes:
+  guac_db_data:
+  snmptraps:
+  postgres_data:
+  glpi_mariadb_data:
+  glpi_data:
+  glpi_integration_data:
+  victoriametrics_data:
+  grafana_data:
+  vmagent_data:
+  portal_data:
+  ollama_data:

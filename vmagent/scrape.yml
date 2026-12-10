@@ -1,0 +1,59 @@
+global:
+  scrape_interval: 30s
+
+scrape_configs:
+
+  # VictoriaMetrics self-monitoring
+  - job_name: 'victoriametrics'
+    static_configs:
+      - targets: ['victoriametrics:8428']
+    metrics_path: /metrics
+
+  # Grafana internal metrics
+  # Credentials are injected via environment variables in docker-compose.yml
+  # BUG FIX: vmagent's env-var substitution scans the RAW config file text
+  # (including comments!) for the pattern percent-brace-NAME-brace before
+  # YAML parsing happens. An earlier version of this comment literally
+  # showed that syntax as an example here, which vmagent then tried to
+  # expand as a real variable named "ENV_VAR" and crash-looped forever
+  # ("missing ENV_VAR env var"). Described in prose now instead -- never
+  # write that bracket pattern in a comment in this file, even as an example.
+  - job_name: 'grafana'
+    basic_auth:
+      username: '%{GRAFANA_ADMIN_USER}'
+      password: '%{GRAFANA_ADMIN_PASSWORD}'
+    static_configs:
+      - targets: ['grafana:3000']
+    # Grafana serves metrics under the sub-path configured via GF_SERVER_ROOT_URL
+    metrics_path: /grafana/metrics
+
+  # Host metrics of this Zabbix server (CPU, RAM, disk, network).
+  # node-exporter publishes port 9100 on the host, so it is scraped via the host IP.
+  - job_name: 'node'
+    static_configs:
+      - targets: ['10.20.31.32:9100']
+        labels:
+          host: 'zabbixnic'
+    metrics_path: /metrics
+
+  # vmagent self-monitoring
+  - job_name: 'vmagent'
+    static_configs:
+      - targets: ['vmagent:8429']
+    metrics_path: /metrics
+
+# BUG FIX (production audit): a 'glpi-webhook' job here pointed metrics_path
+# at /health, but that route (zabbix-glpi-integration/webhook_server.py) just
+# returns plain JSON ({"service":..., "status":"healthy", ...}), not
+# Prometheus text format -- there is no /metrics route on this service at
+# all. Every 30s scrape failed with "cannot unmarshal Prometheus line",
+# forever, producing nothing. Removed rather than pointed elsewhere, since
+# there's no actual metrics endpoint to point it at; the container's own
+# Docker healthcheck already covers "is it up".
+
+# NOTE: Zabbix item data is NOT scraped here.
+# The Zabbix server streams item values into VictoriaMetrics via its native
+# HTTP connector (Data collection → Connectors). The zabbix-exporter service
+# also polls the Zabbix API and pushes to VictoriaMetrics.
+# Do NOT add a zabbix-server:10051 scrape target — port 10051 is the trapper
+# port and has no Prometheus /metrics endpoint.

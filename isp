@@ -1,0 +1,8 @@
+ISP/WAN interface UP/DOWN status
+ISP Incoming (Download) traffic
+ISP Outgoing (Upload) traffic
+Current bandwidth utilization % / load
+No Traffic condition — interface UP ho lekin RX/TX traffic 5 continuous minutes se zero ho
+High bandwidth utilization alert
+Interface errors and discards
+Internet reachability/availability check, wherever feasible
