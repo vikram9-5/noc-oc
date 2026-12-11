@@ -27,6 +27,9 @@ export const authApi = {
   mfaStatus: () => api.get('/auth/mfa/status'),
   mfaSetup: () => api.post('/auth/mfa/setup'),
   mfaEnable: (code) => api.post('/auth/mfa/enable', { code }),
+  mfaDisable: (code) => api.post('/auth/mfa/disable', { code }),
+  mfaUsers: () => api.get('/auth/mfa/users'),
+  mfaReset: (uid) => api.post(`/auth/mfa/users/${uid}/reset`),
   me: () => api.get('/auth/me'),
 }
 

@@ -11,21 +11,21 @@
   <rule id="100401" level="3">
     <if_sid>100400</if_sid>
     <field name="event">^login_success$</field>
-    <description>Sysnet portal: login $(user) from $(src_ip) (mfa=$(mfa))</description>
+    <description>Sysnet portal: login $(dstuser) from $(src_ip) (mfa=$(mfa))</description>
     <group>authentication_success,</group>
   </rule>
 
   <rule id="100402" level="5">
     <if_sid>100400</if_sid>
     <field name="event">^login_failed$</field>
-    <description>Sysnet portal: failed login for $(user) from $(src_ip) ($(reason))</description>
+    <description>Sysnet portal: failed login for $(dstuser) from $(src_ip) ($(reason))</description>
     <group>authentication_failed,</group>
   </rule>
 
   <rule id="100403" level="10">
     <if_sid>100400</if_sid>
     <field name="event">^account_locked$|^login_blocked_locked$</field>
-    <description>Sysnet portal: account $(user) locked after repeated failures (src $(src_ip))</description>
+    <description>Sysnet portal: account $(dstuser) locked after repeated failures (src $(src_ip))</description>
     <group>authentication_failures,</group>
   </rule>
 
@@ -39,37 +39,37 @@
   <rule id="100405" level="8">
     <if_sid>100400</if_sid>
     <field name="event">^mfa_disabled$</field>
-    <description>Sysnet portal: MFA disabled by $(user)</description>
+    <description>Sysnet portal: MFA disabled by $(dstuser)</description>
   </rule>
 
   <rule id="100406" level="3">
     <if_sid>100400</if_sid>
     <field name="event">^mfa_enabled$|^mfa_setup_started$</field>
-    <description>Sysnet portal: MFA $(event) for $(user)</description>
+    <description>Sysnet portal: MFA $(event) for $(dstuser)</description>
   </rule>
 
   <rule id="100407" level="6">
     <if_sid>100400</if_sid>
     <field name="event">^patch_run_started$</field>
-    <description>Patch &amp; Scripts: $(user) ran '$(script)' v$(version) on $(devices) device(s), approved by $(approved_by)</description>
+    <description>Patch &amp; Scripts: $(dstuser) ran '$(script)' v$(version) on $(devices) device(s), approved by $(approved_by)</description>
   </rule>
 
   <rule id="100408" level="10">
     <if_sid>100407</if_sid>
     <field name="risk">^high$</field>
-    <description>Patch &amp; Scripts: HIGH-risk script '$(script)' run by $(user) on $(devices) device(s) (CR $(change_ref))</description>
+    <description>Patch &amp; Scripts: HIGH-risk script '$(script)' run by $(dstuser) on $(devices) device(s) (CR $(change_ref))</description>
   </rule>
 
   <rule id="100409" level="8">
     <if_sid>100400</if_sid>
     <field name="event">^patch_script_created$|^patch_script_modified$</field>
-    <description>Patch &amp; Scripts: script '$(script)' $(event) by $(user) (v$(version))</description>
+    <description>Patch &amp; Scripts: script '$(script)' $(event) by $(dstuser) (v$(version))</description>
   </rule>
 
   <rule id="100410" level="5">
     <if_sid>100400</if_sid>
     <field name="event">^patch_script_approved$|^patch_script_rejected$</field>
-    <description>Patch &amp; Scripts: '$(script)' v$(version) $(event) by $(user) (author $(author))</description>
+    <description>Patch &amp; Scripts: '$(script)' v$(version) $(event) by $(dstuser) (author $(author))</description>
   </rule>
 
   <rule id="100411" level="12">
@@ -81,13 +81,13 @@
   <rule id="100412" level="10">
     <if_sid>100400</if_sid>
     <field name="event">^patch_self_approval_blocked$|^patch_run_blocked$</field>
-    <description>Patch &amp; Scripts: blocked action by $(user) on '$(script)' ($(event))</description>
+    <description>Patch &amp; Scripts: blocked action by $(dstuser) on '$(script)' ($(event))</description>
   </rule>
 
   <rule id="100413" level="8">
     <if_sid>100400</if_sid>
     <field name="event">^patch_approver_granted$|^patch_approver_revoked$</field>
-    <description>Patch &amp; Scripts: approver role change by $(user) for $(target)</description>
+    <description>Patch &amp; Scripts: approver role change by $(dstuser) for $(target)</description>
   </rule>
 
   <rule id="100414" level="7">
@@ -95,6 +95,25 @@
     <field name="event">^patch_result$</field>
     <status>^failed$|^timeout$|^denied$|^interrupted$</status>
     <description>Patch &amp; Scripts: run $(run_id) $(status) on $(device)</description>
+  </rule>
+
+  <rule id="100415" level="10">
+    <if_sid>100400</if_sid>
+    <field name="event">^mfa_reset_by_admin$</field>
+    <description>Sysnet portal: MFA of $(target) reset by admin $(dstuser) from $(src_ip)</description>
+    <group>authentication_success,</group>
+  </rule>
+
+  <rule id="100416" level="12">
+    <if_sid>100400</if_sid>
+    <field name="event">^mfa_reset_emergency$</field>
+    <description>Sysnet portal: EMERGENCY MFA removal for $(dstuser) on the server by $(operator)</description>
+  </rule>
+
+  <rule id="100417" level="8">
+    <if_sid>100400</if_sid>
+    <field name="event">^mfa_reset_blocked$</field>
+    <description>Sysnet portal: MFA reset attempt by $(dstuser) without MFA session (blocked)</description>
   </rule>
 
 </group>

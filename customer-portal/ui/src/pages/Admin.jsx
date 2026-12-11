@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../api/client'
-import { Settings, Plus, Trash2, Users, Building2, X, Eye, EyeOff } from 'lucide-react'
+import { Settings, Plus, Trash2, Users, Building2, X, Eye, EyeOff, ShieldCheck } from 'lucide-react'
+import MfaPanel from '../components/MfaPanel'
 import toast from 'react-hot-toast'
 
 function Modal({ title, onClose, children }) {
@@ -91,7 +92,7 @@ export default function Admin() {
 
       {/* Tabs */}
       <div className="flex gap-1 card p-1 w-fit">
-        {[['tenants', Building2, 'Customers'], ['users', Users, 'Users']].map(([key, Icon, label]) => (
+        {[['tenants', Building2, 'Customers'], ['users', Users, 'Users'], ['mfa', ShieldCheck, 'MFA']].map(([key, Icon, label]) => (
           <button key={key} onClick={() => setTab(key)}
             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${
               tab === key ? 'bg-brand-500 text-white shadow shadow-brand-500/30' : 'text-slate-400 hover:text-slate-800'
@@ -101,6 +102,8 @@ export default function Admin() {
           </button>
         ))}
       </div>
+
+      {tab === 'mfa' && <MfaPanel />}
 
       {/* Tenants */}
       {tab === 'tenants' && (

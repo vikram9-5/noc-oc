@@ -43,10 +43,13 @@ sudo ./install.sh                # deploy (server IP is detected)
 
 1. Log in to every UI and **change the generated admin passwords** if your policy needs it.
 2. Portal: **Patch & Scripts → Set up MFA**, then add at least one **patch approver** (a different admin).
-3. Sysnet Central (`/mesh/`): log in as `sysnet-admin`, enrol MFA, install agents into **Sysnet Managed**.
-4. Install Zabbix / Wazuh agents on the machines you monitor (enrollment password: `ENROLL_PASSWORD`
+3. **Lost or new phone (portal MFA):** Settings → **MFA** → *Reset my MFA* (code from the old phone), or another admin
+   signed in with MFA clicks *Reset MFA* for you. If no admin can, run on the server: `sudo scripts/mfa_reset.sh <email>`.
+   Every reset is audited and raises a Wazuh alert (rules 100415-100417).
+4. Sysnet Central (`/mesh/`): log in as `sysnet-admin`, enrol MFA, install agents into **Sysnet Managed**.
+5. Install Zabbix / Wazuh agents on the machines you monitor (enrollment password: `ENROLL_PASSWORD`
    in `/opt/wazuh-poc/wazuh-docker/single-node/.env`).
-5. Set `ADMIN_ALLOW_CIDRS` in `.env` to the networks allowed to open admin UIs, then `./nginx/generate_admin_allow.sh`.
+6. Set `ADMIN_ALLOW_CIDRS` in `.env` to the networks allowed to open admin UIs, then `./nginx/generate_admin_allow.sh`.
 
 ### Moving an existing server (data)
 

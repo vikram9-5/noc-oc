@@ -142,3 +142,33 @@ async def mfa_disable(body: CodeIn, request: Request, db: AsyncSession = Depends
     await db.commit()
     sec_event("mfa_disabled", user=user.email, src_ip=_ip(request))
     return {"enabled": False}
+
+
+# ---------------------------------------------------------------- admin MFA management (lost / changed phone)
+@router.get("/mfa/users")
+async def mfa_users(db: AsyncSession = Depends(get_db), user: User = Depends(get_admin_user)):
+    """Admins and whether MFA is on. No secrets."""
+    admins = (await db.execute(select(User).where(User.is_admin == True, User.is_active == True).order_by(User.email))).scalars().all()
+    on = {m.user_id for m in (await db.execute(select(UserMFA).where(UserMFA.enabled == True))).scalars().all()}
+    return [{"id": u.id, "email": u.email, "full_name": u.full_name, "mfa": u.id in on} for u in admins]
+
+
+@router.post("/mfa/users/{uid}/reset")
+async def mfa_reset_user(uid: int, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_admin_user)):
+    """Another admin removes a user's MFA (lost phone). Needs the caller's own MFA session; never self."""
+    if not getattr(request.state, "mfa", False):
+        sec_event("mfa_reset_blocked", user=user.email, src_ip=_ip(request), target_id=uid, reason="caller_without_mfa")
+        raise HTTPException(403, "MFA_REQUIRED_FOR_RESET")
+    if uid == user.id:
+        raise HTTPException(400, "You cannot reset your own MFA here. Use Reset my MFA with a code, or ask another admin.")
+    target = await db.get(User, uid)
+    if not target:
+        raise HTTPException(404, "User not found")
+    m = await db.get(UserMFA, uid)
+    if not m:
+        raise HTTPException(400, "This user has no MFA set up")
+    await db.delete(m)
+    db.add(AuditLog(user_id=user.id, action="mfa.reset_user", detail=f"MFA removed for {target.email}", ip_address=_ip(request)))
+    await db.commit()
+    sec_event("mfa_reset_by_admin", user=user.email, src_ip=_ip(request), target=target.email)
+    return {"reset": True}
