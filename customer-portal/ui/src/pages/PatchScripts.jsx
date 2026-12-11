@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
-import { Wrench, RefreshCw, Play, FileCode2, ListChecks, Monitor, Download, Plus, X, Eye, ShieldCheck, Check, Ban, UserCheck } from 'lucide-react'
+import { Wrench, RefreshCw, Play, FileCode2, ListChecks, Monitor, Download, Plus, X, Eye, ShieldCheck, Check, Ban, UserCheck, CalendarClock } from 'lucide-react'
 import { patchApi, authApi } from '../api/client'
 
 const TABS = [
@@ -63,6 +63,61 @@ function MfaGate({ onDone }) {
 const fmt = (s) => (s ? new Date(s).toLocaleString() : '—')
 const errMsg = (e, d) => e?.response?.data?.detail || d
 
+function PatchStatus({ st, onScan, scanning }) {
+  if (!st) return null
+  const tile = (label, value, cls, sub) => (
+    <div className="card p-4">
+      <div className="text-xs text-ink-500">{label}</div>
+      <div className={`text-2xl font-bold ${cls}`}>{value}</div>
+      {sub && <div className="text-xs text-ink-400 mt-0.5">{sub}</div>}
+    </div>
+  )
+  const a = st.autoscan || {}
+  const when = (x) => (x ? new Date(x).toLocaleString() : '—')
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+        {tile('Devices', st.total, 'text-ink-900', `${st.online} online`)}
+        {tile('Up to date', st.up_to_date, 'text-green-600')}
+        {tile('Need updates', st.needs_updates, st.needs_updates ? 'text-amber-600' : 'text-ink-900', `${st.missing_total} updates missing`)}
+        {tile('Reboot pending', st.reboot_pending, st.reboot_pending ? 'text-amber-600' : 'text-ink-900')}
+        {tile('Not scanned / old', `${st.not_scanned} / ${st.stale}`, st.not_scanned + st.stale ? 'text-ink-600' : 'text-ink-900', 'old = last scan over 3 days')}
+      </div>
+      <div className="card p-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+        <div className="flex items-center gap-2 text-ink-600">
+          <CalendarClock size={16} className="text-brand-500" />
+          {a.enabled
+            ? <span>Auto-scan <b>{a.days}</b> at <b>{a.time}</b> (read-only, nothing is installed) · last: {when(a.last_run?.at)} · next: {when(a.next_run)}</span>
+            : <span>Auto-scan is off (PATCH_AUTOSCAN=off)</span>}
+          {a.last_error && <span className="text-red-600">· last attempt failed: {a.last_error}</span>}
+          {st.error && <span className="text-red-600">· {st.error}</span>}
+        </div>
+        <button onClick={onScan} disabled={scanning} className="btn-ghost flex items-center gap-2">
+          <RefreshCw size={14} className={scanning ? 'animate-spin' : ''} /> Scan all now
+        </button>
+      </div>
+      {st.attention?.length > 0 && (
+        <div className="card overflow-x-auto">
+          <div className="px-4 pt-3 text-sm font-semibold text-ink-800">Needs attention</div>
+          <table className="w-full text-sm">
+            <thead><tr className="text-left text-ink-500 border-b border-ink-100">
+              <th className="py-2 px-4">Device</th><th className="py-2 px-4">OS</th><th className="py-2 px-4">Missing updates</th>
+              <th className="py-2 px-4">Reboot</th><th className="py-2 px-4">Checked</th></tr></thead>
+            <tbody>{st.attention.map((d) => (
+              <tr key={d.name} className="border-b border-ink-50">
+                <td className="py-2 px-4 font-medium">{d.name}{!d.online && <span className="text-xs text-ink-400"> (offline)</span>}</td>
+                <td className="py-2 px-4">{d.platform}</td>
+                <td className="py-2 px-4">{d.missing ? <Pill cls="bg-amber-100 text-amber-700">{d.missing}</Pill> : '0'}</td>
+                <td className="py-2 px-4">{d.reboot ? <Pill cls="bg-amber-100 text-amber-700">yes</Pill> : 'no'}</td>
+                <td className="py-2 px-4 text-xs text-ink-500">{when(d.checked_at)}</td>
+              </tr>))}</tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function PatchScripts() {
   const [tab, setTab] = useState('devices')
   const [devices, setDevices] = useState([])
@@ -80,13 +135,22 @@ export default function PatchScripts() {
   const [busy, setBusy] = useState(false)
   const [needMfa, setNeedMfa] = useState(false)
   const [appr, setAppr] = useState({ me_is_approver: false, approvers: [], candidates: [] })
+  const [pst, setPst] = useState(null)
+  const [scanning, setScanning] = useState(false)
 
   const mfaCatch = (e, msg) => { if (e?.response?.data?.detail === 'MFA_REQUIRED_FOR_PATCH') setNeedMfa(true); else toast.error(errMsg(e, msg)) }
   const loadDevices = () => patchApi.devices().then((r) => setDevices(r.data)).catch((e) => mfaCatch(e, 'Could not load devices'))
   const loadScripts = () => patchApi.scripts().then((r) => setScripts(r.data)).catch((e) => mfaCatch(e, 'Could not load scripts'))
   const loadAppr = () => patchApi.approvers().then((r) => setAppr(r.data)).catch(() => {})
   const loadRuns = () => patchApi.runs().then((r) => setRuns(r.data)).catch(() => {})
-  const loadAll = () => { setLoading(true); Promise.all([loadDevices(), loadScripts(), loadRuns(), loadAppr()]).finally(() => setLoading(false)) }
+  const loadStatus = () => patchApi.status().then((r) => setPst(r.data)).catch(() => {})
+  const scanAll = async () => {
+    if (!window.confirm('Run the read-only update scan on all devices now?')) return
+    setScanning(true)
+    try { const r = await patchApi.scanAll(); toast.success(`Scan started: run ${r.data.run_ids.join(', ') || 'none (no devices)'}`); loadRuns() }
+    catch (e) { toast.error(errMsg(e, 'Could not start the scan')) } finally { setScanning(false) }
+  }
+  const loadAll = () => { setLoading(true); Promise.all([loadStatus(), loadDevices(), loadScripts(), loadRuns(), loadAppr()]).finally(() => setLoading(false)) }
   useEffect(loadAll, [])
 
   // poll the open run while anything is queued/running
@@ -159,6 +223,7 @@ export default function PatchScripts() {
       </div>
 
       {needMfa ? <MfaGate /> : <>
+      <PatchStatus st={pst} onScan={scanAll} scanning={scanning} />
       <div className="flex gap-2 border-b border-ink-100">
         {TABS.map((t) => (
           <button key={t.id} onClick={() => setTab(t.id)}

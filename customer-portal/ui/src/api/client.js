@@ -153,6 +153,8 @@ export const rdpApi = {
 
 export const patchApi = {
   devices: () => api.get('/patch/devices'),
+  status: () => api.get('/patch/status'),
+  scanAll: () => api.post('/patch/autoscan/run'),
   scripts: () => api.get('/patch/scripts'),
   addScript: (b) => api.post('/patch/scripts', b),
   editScript: (id, b) => api.put(`/patch/scripts/${id}`, b),

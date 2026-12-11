@@ -668,3 +668,191 @@ async def revoke_approver(uid: int, request: Request, db: AsyncSession = Depends
     await db.commit()
     sec_event("patch_approver_revoked", user=user.email, src_ip=_ipr(request), target=target.email if target else uid)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- scheduled read-only scan
+# Runs ONLY the approved, read-only scan scripts (win-scan / linux-scan / mac-scan) on every
+# device the automation account can see, once per scheduled day. Nothing is installed.
+# Env: PATCH_AUTOSCAN=on|off, PATCH_AUTOSCAN_TIME=HH:MM (container local time, default 08:00),
+#      PATCH_AUTOSCAN_DAYS=daily | mon,tue,... (default daily)
+AUTOSCAN_USER = "system:auto-scan"
+AUTOSCAN_SCRIPTS = {"windows": "win-scan", "linux": "linux-scan", "macos": "mac-scan"}
+_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+STALE_DAYS = 3
+
+
+def _autoscan_cfg():
+    on = os.environ.get("PATCH_AUTOSCAN", "on").strip().lower() not in ("off", "false", "0", "no")
+    t = os.environ.get("PATCH_AUTOSCAN_TIME", "08:00").strip()
+    try:
+        hh, mm = (int(x) for x in t.split(":"))
+        assert 0 <= hh < 24 and 0 <= mm < 60
+    except Exception:
+        hh, mm = 8, 0
+    d = os.environ.get("PATCH_AUTOSCAN_DAYS", "daily").strip().lower()
+    days = list(range(7)) if d in ("", "daily", "all") else [_DAYS.index(x.strip()[:3]) for x in d.split(",") if x.strip()[:3] in _DAYS]
+    return {"enabled": on, "hh": hh, "mm": mm, "days": days or list(range(7))}
+
+
+def _next_autoscan(now: datetime, cfg) -> Optional[datetime]:
+    if not cfg["enabled"]:
+        return None
+    for i in range(8):
+        d = (now + timedelta(days=i)).replace(hour=cfg["hh"], minute=cfg["mm"], second=0, microsecond=0)
+        if d.weekday() in cfg["days"] and d > now:
+            return d
+    return None
+
+
+def _scan_note(day: datetime) -> str:
+    return f"Scheduled scan {day:%Y-%m-%d}"
+
+
+async def _autoscan_ran(db: AsyncSession, day: datetime) -> bool:
+    q = select(PatchRun.id).where(PatchRun.requested_by == AUTOSCAN_USER, PatchRun.note.like(_scan_note(day) + "%")).limit(1)
+    return (await db.execute(q)).first() is not None
+
+
+async def run_autoscan(trigger: str = "schedule", by: str = AUTOSCAN_USER) -> list[int]:
+    """Start one run per platform with that platform's approved scan script. Returns run ids."""
+    now = datetime.now()
+    devs = await _devices()
+    run_ids, jobs = [], []
+    async with AsyncSessionLocal() as db:
+        await _ensure(db)
+        for plat, name in AUTOSCAN_SCRIPTS.items():
+            targets = [d for d in devs if d["platform"] == plat]
+            if not targets:
+                continue
+            s = (await db.execute(select(PatchScript).where(PatchScript.key == name))).scalar_one_or_none()
+            ver = await _current_version(db, s) if s else None
+            if not s or not s.enabled or s.category != "scan" or ver is None or (ver.status or "") != "approved" \
+                    or not (ver.sha256 == s.sha256 == _sha(s.body)):
+                sec_event("patch_autoscan_skipped", script=name, reason="missing, disabled, not approved or hash mismatch")
+                continue
+            run = PatchRun(script_id=s.id, script_name=s.name, script_version=s.version, script_sha256=s.sha256,
+                           requested_by=AUTOSCAN_USER, ip_address=None,
+                           note=_scan_note(now) + ("" if trigger == "schedule" else f" (manual by {by})"),
+                           device_count=len(targets), approved_by=ver.approved_by, approved_at=ver.approved_at)
+            db.add(run)
+            await db.flush()
+            for d in targets:
+                r = PatchResult(run_id=run.id, node_id=d["id"], node_name=d["name"],
+                                status="queued" if d["online"] else "offline",
+                                output=None if d["online"] else "Device offline when the scheduled scan started.",
+                                finished_at=None if d["online"] else datetime.now())
+                db.add(r)
+                await db.flush()
+                if d["online"]:
+                    jobs.append((r.id, d["id"], s.body, s.platform, s.timeout_s))
+            run_ids.append(run.id)
+            sec_event("patch_run_started", user=by, run_id=run.id, script=s.name, version=s.version, sha256=s.sha256,
+                      risk=s.risk, category=s.category, approved_by=ver.approved_by, devices=len(targets),
+                      device_names=[d["name"] for d in targets][:50], change_ref=run.note, trigger=trigger)
+        await db.commit()
+    if jobs:
+        t = asyncio.create_task(_run_all(jobs))
+        _tasks.add(t)
+        t.add_done_callback(_tasks.discard)
+    return run_ids
+
+
+_autoscan_state = {"last_error": None}
+
+
+async def _autoscan_loop():
+    await asyncio.sleep(30)
+    while True:
+        try:
+            cfg = _autoscan_cfg()
+            now = datetime.now()
+            due = now.replace(hour=cfg["hh"], minute=cfg["mm"], second=0, microsecond=0)
+            if cfg["enabled"] and now.weekday() in cfg["days"] and now >= due:
+                async with AsyncSessionLocal() as db:
+                    await _ensure(db)
+                    done = await _autoscan_ran(db, now)
+                if not done and _autoscan_state.get("tried") != now.date():
+                    _autoscan_state["tried"] = now.date()   # at most one attempt per day if nothing could run
+                    ids = await run_autoscan()
+                    _autoscan_state["last_error"] = None if ids else "no scan script could run (approval/hash) or no devices"
+        except Exception as e:  # Sysnet Central down etc.: retry in ~10 min, never crash the API
+            _autoscan_state.pop("tried", None)
+            _autoscan_state["last_error"] = f"{type(e).__name__}: {str(e)[:200]}"
+            await asyncio.sleep(540)
+        await asyncio.sleep(60)
+
+
+def start_autoscan():
+    t = asyncio.create_task(_autoscan_loop())
+    _tasks_bg.add(t)
+    return t
+
+
+_tasks_bg: set = set()
+
+
+@router.get("/status")
+async def patch_status(db: AsyncSession = Depends(get_db), user: User = Depends(get_patch_user)):
+    await _ensure(db)
+    try:
+        devs = await _devices()
+        err = None
+    except Exception:
+        devs, err = [], "Could not reach Sysnet Central"
+    q = (select(PatchResult).where(PatchResult.missing_count.is_not(None) | PatchResult.reboot_required.is_not(None))
+         .order_by(PatchResult.id.desc()).limit(5000))
+    lmc, lrb = {}, {}   # newest missing-count result and newest reboot result, per device
+    for r in (await db.execute(q)).scalars().all():
+        if r.missing_count is not None:
+            lmc.setdefault(r.node_id, r)
+        if r.reboot_required is not None:
+            lrb.setdefault(r.node_id, r)
+    now = datetime.now()
+    out = {"total": len(devs), "online": sum(1 for d in devs if d["online"]), "up_to_date": 0, "needs_updates": 0,
+           "missing_total": 0, "reboot_pending": 0, "not_scanned": 0, "stale": 0, "attention": [], "error": err}
+    for d in devs:
+        r, rb = lmc.get(d["id"]), lrb.get(d["id"])
+        if r is None:   # never had an update scan (a reboot-only check does not count)
+            out["not_scanned"] += 1
+        elif r.finished_at and (now - r.finished_at).days >= STALE_DAYS:
+            out["stale"] += 1
+        mc = r.missing_count if r else 0
+        if mc > 0:
+            out["needs_updates"] += 1
+            out["missing_total"] += mc
+        elif r is not None:
+            out["up_to_date"] += 1
+        reboot = bool(rb and rb.reboot_required)
+        if reboot:
+            out["reboot_pending"] += 1
+        if mc > 0 or reboot:
+            out["attention"].append({"name": d["name"], "platform": d["platform"], "online": d["online"], "missing": mc,
+                                     "reboot": reboot,
+                                     "checked_at": r.finished_at.isoformat() if r and r.finished_at else None})
+    out["attention"].sort(key=lambda x: (-x["missing"], x["name"].lower()))
+    out["attention"] = out["attention"][:15]
+    cfg = _autoscan_cfg()
+    lr = (await db.execute(select(PatchRun).where(PatchRun.requested_by == AUTOSCAN_USER)
+                           .order_by(PatchRun.id.desc()).limit(1))).scalar_one_or_none()
+    nxt = _next_autoscan(now, cfg)
+    out["autoscan"] = {"enabled": cfg["enabled"], "time": f"{cfg['hh']:02d}:{cfg['mm']:02d}",
+                       "days": "daily" if len(cfg["days"]) == 7 else ",".join(_DAYS[i] for i in cfg["days"]),
+                       "next_run": nxt.isoformat() if nxt else None,
+                       "last_run": {"id": lr.id, "note": lr.note, "devices": lr.device_count,
+                                    "at": lr.created_at.isoformat() + "Z" if lr.created_at else None} if lr else None,
+                       "last_error": _autoscan_state["last_error"]}
+    return out
+
+
+@router.post("/autoscan/run")
+async def autoscan_now(request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_patch_user)):
+    """Admin 'Scan all now': same read-only scan scripts as the schedule."""
+    try:
+        ids = await run_autoscan(trigger="manual", by=user.email)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(502, "Could not reach Sysnet Central")
+    await _audit(db, user, request, "patch.autoscan", f"manual scan of all devices: runs {ids}")
+    await db.commit()
+    return {"run_ids": ids}

@@ -810,6 +810,9 @@ services:
       # limited portal-automation account; file is root-only on the host, mounted read-only.
       - MESH_CONTROL_URL=ws://meshcentral:4430/mesh/control.ashx
       - MESH_TOKEN_FILE=/run/secrets/mesh-token.json
+      - PATCH_AUTOSCAN=${PATCH_AUTOSCAN:-on}
+      - PATCH_AUTOSCAN_TIME=${PATCH_AUTOSCAN_TIME:-08:00}
+      - PATCH_AUTOSCAN_DAYS=${PATCH_AUTOSCAN_DAYS:-daily}
       - TZ=${TIMEZONE:-Asia/Kolkata}
     volumes:
       - portal_data:/data

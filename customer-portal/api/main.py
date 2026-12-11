@@ -10,6 +10,7 @@ from config import settings
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    patch.start_autoscan()   # daily read-only patch scan (PATCH_AUTOSCAN*)
     yield
 
 
