@@ -52,6 +52,7 @@ async def list_servers(current_user: User = Depends(get_admin_user)):
 
 @router.get("/file/{hostid}")
 async def rdp_file(hostid: str, current_user: User = Depends(get_admin_user)):
+    raise HTTPException(410, "The .rdp (mstsc) download is disabled. Use Sysnet Central.")
     if not hostid.isdigit():
         raise HTTPException(400, "bad host id")
     h = next((x for x in await _windows_hosts() if x["hostid"] == hostid), None)

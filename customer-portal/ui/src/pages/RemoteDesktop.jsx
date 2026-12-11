@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
-import { MonitorSmartphone, Globe, Download, RefreshCw } from 'lucide-react'
+import { MonitorSmartphone, Globe, RefreshCw } from 'lucide-react'
 import { rdpApi } from '../api/client'
 
 export default function RemoteDesktop() {
@@ -16,20 +16,6 @@ export default function RemoteDesktop() {
   }
   useEffect(load, [])
 
-  const download = async (s) => {
-    try {
-      const r = await rdpApi.file(s.hostid)
-      const url = URL.createObjectURL(new Blob([r.data], { type: 'application/x-rdp' }))
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${s.name.replace(/[^A-Za-z0-9._-]+/g, '_')}.rdp`
-      a.click()
-      URL.revokeObjectURL(url)
-    } catch {
-      toast.error('Could not create the .rdp file')
-    }
-  }
-
   return (
     <div className="space-y-5">
       <div className="flex items-start justify-between gap-4">
@@ -38,9 +24,8 @@ export default function RemoteDesktop() {
             <MonitorSmartphone size={24} className="text-brand-500" /> Remote Desktop
           </h1>
           <p className="text-sm text-ink-500 mt-1">
-            <b>Browser</b> opens the server through Guacamole (MFA login, works from the office network).{' '}
-            <b>mstsc</b> downloads a .rdp file for Windows Remote Desktop: your PC must reach the server on port 3389.
-            The file contains no password.
+            Use <b>Sysnet Central</b> for remote access (agent based, user consent, session recording).{' '}
+            <b>Browser</b> opens a server through Guacamole where it has been set up.
           </p>
         </div>
         <a href="/mesh/" target="_blank" rel="noopener noreferrer" className="btn-primary flex items-center gap-2 shrink-0">
@@ -88,9 +73,6 @@ export default function RemoteDesktop() {
                         Browser: not set up
                       </span>
                     )}
-                    <button onClick={() => download(s)} className="btn-primary flex items-center gap-1.5 text-xs">
-                      <Download size={14} /> mstsc (.rdp)
-                    </button>
                   </div>
                 </td>
               </tr>

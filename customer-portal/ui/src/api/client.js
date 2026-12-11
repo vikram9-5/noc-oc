@@ -148,7 +148,6 @@ export default api
 
 export const rdpApi = {
   servers: () => api.get('/rdp/servers'),
-  file: (hostid) => api.get(`/rdp/file/${hostid}`, { responseType: 'blob' }),
 }
 
 export const patchApi = {
