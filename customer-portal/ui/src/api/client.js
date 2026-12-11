@@ -35,6 +35,7 @@ export const authApi = {
 
 export const dashboardApi = {
   get: () => api.get('/dashboard'),
+  trend: (hours = 24) => api.get('/dashboard/trend', { params: { hours } }),
   nvr: () => api.get('/dashboard/nvr'),
   nvrPdf: () => api.get('/dashboard/nvr/pdf', { responseType: 'blob' }),
   nvrCsv: () => api.get('/dashboard/nvr/csv', { responseType: 'blob' }),

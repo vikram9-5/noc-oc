@@ -1,10 +1,11 @@
+import { STATUS } from '../lib/status'
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts'
 
 const SLICES = [
-  { key: 'up',          label: 'Up',          color: '#10b981' },
-  { key: 'down',        label: 'Down',        color: '#ef4444' },
-  { key: 'unreachable', label: 'Unknown',     color: '#64748b' },
-  { key: 'maintenance', label: 'Maintenance', color: '#3c3fc4' },
+  { key: 'up',          label: 'Up',          color: STATUS.up.hex },
+  { key: 'down',        label: 'Down',        color: STATUS.down.hex },
+  { key: 'unreachable', label: 'Unknown',     color: STATUS.unknown.hex },
+  { key: 'maintenance', label: 'Maintenance', color: STATUS.maintenance.hex },
 ]
 
 export default function HostStatusDonut({ data, total }) {

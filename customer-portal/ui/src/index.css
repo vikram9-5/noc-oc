@@ -113,3 +113,44 @@
   table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .card { max-width: 100%; }
 }
+
+/* ───────── Wall / TV mode: everything is rem-based, so scaling the root font
+   enlarges text, cards and spacing together for a 2-5 m viewing distance. ───────── */
+html.wall { font-size: 112.5%; }
+@media (min-width: 2400px) { html.wall { font-size: 137.5%; } }
+
+/* ───────── Dark theme (NOC rooms, night shift). Remaps the light palette's
+   utilities; status colours keep their meaning with darker tints. ───────── */
+html.theme-dark { color-scheme: dark; }
+html.theme-dark body { background: #0b1220; background-image: none; color: #e6e9f2; }
+html.theme-dark .bg-surface-900 { background-color: #0b1220; }
+html.theme-dark .bg-surface-800, html.theme-dark .card, html.theme-dark .bg-white { background-color: #121a2b; }
+html.theme-dark .card { border-color: #243049; box-shadow: none; }
+html.theme-dark .bg-surface-700, html.theme-dark .bg-ink-50, html.theme-dark .bg-ink-100,
+html.theme-dark .hover\:bg-surface-700:hover { background-color: #1a2438; }
+html.theme-dark .border-surface-600, html.theme-dark .border-surface-700, html.theme-dark .border-surface-500,
+html.theme-dark .border-ink-300, html.theme-dark .border-ink-100, html.theme-dark .border-ink-50 { border-color: #2a3550; }
+html.theme-dark .text-slate-900, html.theme-dark .text-slate-800, html.theme-dark .text-slate-700,
+html.theme-dark .text-ink-900, html.theme-dark .hover\:text-slate-800:hover, html.theme-dark .hover\:text-ink-900:hover { color: #e6e9f2; }
+html.theme-dark .text-slate-600, html.theme-dark .text-slate-500, html.theme-dark .text-slate-400,
+html.theme-dark .text-ink-500, html.theme-dark .text-ink-600 { color: #a3adc2; }
+html.theme-dark .input, html.theme-dark select, html.theme-dark input, html.theme-dark textarea {
+  background-color: #0f1626; color: #e6e9f2; border-color: #2a3550; }
+html.theme-dark .table thead tr, html.theme-dark .table tbody tr { border-color: #243049; }
+html.theme-dark .table thead th { color: #a3adc2; }
+html.theme-dark .table tbody td { color: #d5dae6; }
+html.theme-dark .table tbody tr:hover { background-color: #1a2438; }
+/* status tints: same hue, dark-friendly */
+html.theme-dark .bg-emerald-50 { background-color: rgba(18,183,106,.14); }
+html.theme-dark .bg-red-50, html.theme-dark .bg-red-50\/60 { background-color: rgba(217,45,32,.16); }
+html.theme-dark .bg-amber-50 { background-color: rgba(247,144,9,.15); }
+html.theme-dark .bg-blue-50, html.theme-dark .bg-brand-50 { background-color: rgba(21,112,239,.16); }
+html.theme-dark .border-emerald-200, html.theme-dark .border-emerald-100 { border-color: rgba(18,183,106,.4); }
+html.theme-dark .border-red-200, html.theme-dark .border-red-100 { border-color: rgba(217,45,32,.45); }
+html.theme-dark .border-amber-200, html.theme-dark .border-amber-100 { border-color: rgba(247,144,9,.45); }
+html.theme-dark .border-blue-200, html.theme-dark .border-brand-100 { border-color: rgba(21,112,239,.45); }
+html.theme-dark .text-emerald-700, html.theme-dark .text-emerald-800, html.theme-dark .text-emerald-600 { color: #4ade80; }
+html.theme-dark .text-red-700, html.theme-dark .text-red-800, html.theme-dark .text-red-600 { color: #f97066; }
+html.theme-dark .text-amber-800, html.theme-dark .text-amber-900, html.theme-dark .text-amber-700, html.theme-dark .text-amber-600 { color: #fdb022; }
+html.theme-dark .text-blue-700, html.theme-dark .text-blue-600, html.theme-dark .text-brand-600 { color: #84adff; }
+html.theme-dark .recharts-cartesian-grid line { stroke: #243049; }

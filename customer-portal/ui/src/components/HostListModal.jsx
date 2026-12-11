@@ -2,17 +2,18 @@ import { useEffect, useMemo, useState } from 'react'
 import { X, MapPin, Search } from 'lucide-react'
 import { hostsApi } from '../api/client'
 
-const STATUS_BADGE = { up: 'badge-green', down: 'badge-red', unknown: 'badge-gray' }
+const STATUS_BADGE = { up: 'badge-green', down: 'badge-red', unknown: 'badge-yellow' }
 const STATUS_LABEL = { up: 'Up', down: 'Down', unknown: 'Unknown' }
 
-export default function HostListModal({ deviceType, onClose }) {
+export default function HostListModal({ deviceType, initialStatus = 'all', onClose }) {
   const [hosts, setHosts] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   // Filters start from the card that opened the modal; the Type dropdown can
   // then switch to any other device type, so all hosts are fetched once.
   const [type, setType] = useState(deviceType || 'all')
-  const [status, setStatus] = useState('all')
+  const [status, setStatus] = useState(initialStatus)
+  const [sort, setSort] = useState({ key: 'status', dir: 1 })
   const [search, setSearch] = useState('')
 
   useEffect(() => {
@@ -28,9 +29,9 @@ export default function HostListModal({ deviceType, onClose }) {
 
   useEffect(() => {
     setType(deviceType || 'all')
-    setStatus('all')
+    setStatus(initialStatus)
     setSearch('')
-  }, [deviceType])
+  }, [deviceType, initialStatus])
 
   const types = useMemo(() => [...new Set(hosts.map(h => h.device_type))].sort(), [hosts])
   const ofType = useMemo(() => type === 'all' ? hosts : hosts.filter(h => h.device_type === type), [hosts, type])
@@ -42,6 +43,20 @@ export default function HostListModal({ deviceType, onClose }) {
       (status === 'all' || h.status === status) &&
       (!q || h.name.toLowerCase().includes(q) || (h.ip || '').includes(q) || (h.problem || '').toLowerCase().includes(q)))
   }, [ofType, status, search])
+  const ORDER = { down: 0, unknown: 1, up: 2 }
+  const sorted = useMemo(() => [...shown].sort((a, b) => {
+    const x = sort.key === 'status' ? ORDER[a.status] ?? 3 : (a[sort.key] || '')
+    const y = sort.key === 'status' ? ORDER[b.status] ?? 3 : (b[sort.key] || '')
+    return (typeof x === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true })) * sort.dir
+  }), [shown, sort])
+  const th = (key, label) => (
+    <th aria-sort={sort.key === key ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}>
+      <button type="button" className="uppercase hover:text-ink-900" title={`Sort by ${label}`}
+        onClick={() => setSort(s => ({ key, dir: s.key === key ? -s.dir : 1 }))}>
+        {label}{sort.key === key ? (sort.dir > 0 ? ' ▲' : ' ▼') : ''}
+      </button>
+    </th>
+  )
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" onClick={onClose}>
@@ -93,12 +108,12 @@ export default function HostListModal({ deviceType, onClose }) {
             <div className="table-container">
               <table className="table table-compact">
                 <thead>
-                  <tr><th>Host</th><th>IP</th><th>Type</th><th>Status</th><th>Problem</th></tr>
+                  <tr>{th('name', 'Host')}{th('ip', 'IP')}{th('device_type', 'Type')}{th('status', 'Status')}<th>Problem</th></tr>
                 </thead>
                 <tbody>
-                  {shown.map(h => (
+                  {sorted.map(h => (
                     <tr key={h.name}>
-                      <td className="font-medium text-slate-800">{h.name}</td>
+                      <td className="font-medium text-slate-800 max-w-[220px] truncate" title={h.name}>{h.name}</td>
                       <td className="text-slate-500 text-xs">
                         {h.ip ? <span className="flex items-center gap-1"><MapPin size={10} className="shrink-0" />{h.ip}</span> : '—'}
                       </td>

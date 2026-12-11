@@ -8,6 +8,10 @@ import DeviceTypeDonut from '../components/DeviceTypeDonut'
 import HostListModal from '../components/HostListModal'
 import ResourceGauge from '../components/ResourceGauge'
 import Sparkline from '../components/Sparkline'
+import HealthBanner from '../components/HealthBanner'
+import TrendChart from '../components/TrendChart'
+import DeviceTypeTable from '../components/DeviceTypeTable'
+import { StatusCard, SlaCard, CoverageCard } from '../components/KpiCards'
 import { useHistory } from '../lib/history'
 import {
   Server, Network, ShieldAlert, RouterIcon, Waypoints, HardDrive, LayoutGrid, Boxes,
@@ -52,6 +56,9 @@ export default function Dashboard() {
   const [nvrs, setNvrs] = useState([])
   const [loading, setLoading] = useState(true)
   const [viewDeviceType, setViewDeviceType] = useState(null) // null = modal closed, 'all' | device_type = open
+  const [viewStatus, setViewStatus] = useState('all')
+  const [trend, setTrend] = useState(null)
+  const openHosts = (type, st = 'all') => { setViewStatus(st); setViewDeviceType(type) }
 
   const load = useCallback(async () => {
     if (nvrOnly) {
@@ -67,6 +74,7 @@ export default function Dashboard() {
     try {
       // NVR table loads on its own so a slow/failed fetch never blanks the dashboard
       dashboardApi.nvr().then(r => setNvrs(r.data || [])).catch(() => {})
+      dashboardApi.trend(24).then(r => setTrend(r.data)).catch(() => {})
       const [s, p, t, ev] = await Promise.all([
         dashboardApi.get(),
         incidentsApi.active(),
@@ -105,44 +113,38 @@ export default function Dashboard() {
 
   const slaColor = stats?.sla_month >= 99.9 ? 'green' : stats?.sla_month >= 99 ? 'yellow' : 'red'
   const byType = Object.fromEntries((stats?.device_types || []).map(dt => [dt.device_type, dt]))
+  const slaTarget = stats?.sla_performance?.[0]?.target ?? 99.9
+  // device-type rows count every host (incl. maintenance) in up/down/unknown, so sums match total_hosts
+  const sumType = k => (stats?.device_types || []).reduce((n, d) => n + (d[k] || 0), 0)
+  const series = f => (trend?.points || []).map(f)
 
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* Stat cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-        <TrendStatCard
-          trendKey="total_hosts" title="Total Hosts" value={stats?.total_hosts ?? null} icon={Monitor} color="blue"
-          onView={() => setViewDeviceType('all')}
-          subtitle={[
-            { text: `${stats?.hosts_up ?? 0} up`, className: 'text-emerald-600 font-medium' },
-            { text: `${stats?.hosts_down ?? 0} down`, className: 'text-red-600 font-medium' },
-            { text: `${stats?.host_status?.unreachable ?? 0} unknown`, className: 'text-amber-600 font-medium' },
-          ]}
-        />
-        {TOP_CARDS.map(({ type, color }) => {
-          const dt = byType[type]
-          return (
-            <TrendStatCard
-              key={type}
-              trendKey={`devtype:${type}`}
-              title={type}
-              value={dt?.total ?? 0}
-              icon={DEVICE_ICONS[type] || Boxes}
-              color={color}
-              onView={() => setViewDeviceType(type)}
-              subtitle={[
-                { text: `${dt?.up ?? 0} up`, className: 'text-emerald-600 font-medium' },
-                { text: `${dt?.down ?? 0} down`, className: 'text-red-600 font-medium' },
-                { text: `${dt?.unknown ?? 0} unknown`, className: 'text-amber-600 font-medium' },
-              ]}
-            />
-          )
+      {/* NOC health summary: what needs attention first */}
+      <HealthBanner stats={stats} slaTarget={slaTarget} onStatus={st => openHosts('all', st)} />
+
+      {/* KPI cards: every card opens a filtered host list */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7 gap-4">
+        <StatusCard title="Total hosts" icon={Monitor} total={stats?.total_hosts ?? 0}
+          up={sumType('up')} down={sumType('down')} unknown={sumType('unknown')}
+          downSeries={series(p => p.down)} onOpen={() => openHosts('all')} />
+        {TOP_CARDS.map(({ type }) => {
+          const dt = byType[type] || { total: 0, up: 0, down: 0, unknown: 0 }
+          return <StatusCard key={type} title={type} icon={DEVICE_ICONS[type] || Boxes}
+            total={dt.total} up={dt.up} down={dt.down} unknown={dt.unknown}
+            downSeries={series(p => p.by_type?.[type]?.down ?? 0)} onOpen={() => openHosts(type)} />
         })}
-        <TrendStatCard
-          trendKey="sla_month" title="SLA This Month" value={stats?.sla_month ?? null}
-          displayValue={stats?.sla_month != null ? `${stats.sla_month}%` : '—'}
-          icon={TrendingUp} color="blue" subtitle="Target: 99.9%"
-        />
+        <CoverageCard total={stats?.total_hosts ?? 0} unknown={sumType('unknown')} onOpen={() => openHosts('all', 'unknown')} />
+        <SlaCard actual={stats?.sla_month ?? null} target={slaTarget} warning={stats?.sla_data_warning} />
+      </div>
+
+      {/* Real 24 h host-status history (portal snapshots, no synthetic points) */}
+      <div className="card p-4 md:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h2 className="text-base font-semibold text-ink-900">Host status, last 24 hours</h2>
+          <span className="text-xs text-ink-500">Snapshot every {trend?.interval_minutes ?? 5} min · stacked: up, maintenance, unknown, down</span>
+        </div>
+        <TrendChart trend={trend} />
       </div>
 
       {/* Infrastructure Overview + Host Status + Top Down Hosts */}
@@ -156,34 +158,7 @@ export default function Dashboard() {
               <div className="mb-4">
                 <DeviceTypeDonut deviceTypes={stats.device_types} total={stats.total_hosts} />
               </div>
-              <div className="table-container">
-              <table className="table table-compact">
-                <thead>
-                  <tr><th>Device Type</th><th>Total</th><th>Up</th><th>Down</th><th>Unknown</th><th>Up %</th><th>Trend</th><th></th></tr>
-                </thead>
-                <tbody>
-                  {stats.device_types.map(dt => (
-                    <DeviceTypeRow key={dt.device_type} dt={dt} onView={() => setViewDeviceType(dt.device_type)} />
-                  ))}
-                  <tr className="font-semibold">
-                    <td className="text-slate-800">Total</td>
-                    <td className="font-mono">{stats.device_types.reduce((s, d) => s + d.total, 0)}</td>
-                    <td className="font-mono text-emerald-600">{stats.device_types.reduce((s, d) => s + d.up, 0)}</td>
-                    <td className="font-mono text-red-600">{stats.device_types.reduce((s, d) => s + d.down, 0)}</td>
-                    <td className="font-mono text-slate-400">{stats.device_types.reduce((s, d) => s + d.unknown, 0)}</td>
-                    <td className="font-mono text-slate-700">
-                      {(() => {
-                        const up = stats.device_types.reduce((s, d) => s + d.up, 0)
-                        const down = stats.device_types.reduce((s, d) => s + d.down, 0)
-                        return up + down ? `${Math.round((up / (up + down)) * 100)}%` : '—'
-                      })()}
-                    </td>
-                    <td />
-                    <td />
-                  </tr>
-                </tbody>
-              </table>
-              </div>
+              <DeviceTypeTable rows={stats.device_types} onOpen={t => openHosts(t)} />
             </>
           )}
         </div>
@@ -209,7 +184,7 @@ export default function Dashboard() {
                 <li key={h.name} className="flex items-center gap-3 px-3 py-2.5 rounded-lg bg-red-50/60 border border-red-100">
                   <span className="w-2 h-2 rounded-full bg-red-500 shrink-0 pulse-dot red" />
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-slate-800 truncate">{h.name}</p>
+                    <p className="text-sm font-medium text-slate-800 truncate" title={h.name}>{h.name}</p>
                     <p className="text-xs text-slate-500 truncate flex items-center gap-1">
                       {h.ip && <><MapPin size={10} className="shrink-0" />{h.ip}</>}
                       {h.problem && <span className="truncate">{h.ip ? ` · ${h.problem}` : h.problem}</span>}
@@ -468,7 +443,7 @@ export default function Dashboard() {
       )}
 
       {viewDeviceType && (
-        <HostListModal deviceType={viewDeviceType} onClose={() => setViewDeviceType(null)} />
+        <HostListModal deviceType={viewDeviceType} initialStatus={viewStatus} onClose={() => setViewDeviceType(null)} />
       )}
     </div>
   )

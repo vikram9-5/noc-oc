@@ -5,6 +5,7 @@ import {
   LayoutDashboard, AlertTriangle, Ticket, Activity,
   BarChart3, FileText, Settings, LogOut, Radar, Menu, Bell, ChevronDown, RefreshCw, Calendar, CheckCircle2, Bot, BookOpen,
   Server, LineChart, LifeBuoy, ExternalLink, Copy, ShieldCheck, MonitorSmartphone, Wrench,
+  Moon, Sun, Maximize2, Minimize2,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import sysnetLogo from '../assets/sysnet-logo-small.png'
@@ -76,6 +77,23 @@ export default function Layout() {
   const [now, setNow] = useState(new Date())
   const [lastUpdated, setLastUpdated] = useState(null)
   const [fetchError, setFetchError] = useState(false)
+  // Theme + NOC wall mode (persisted per browser). ?wall=1 opens straight into wall mode for TV screens.
+  const [dark, setDark] = useState(() => localStorage.getItem('portal:theme') === 'dark')
+  const [wall, setWall] = useState(() => new URLSearchParams(window.location.search).get('wall') === '1' || localStorage.getItem('portal:wall') === '1')
+  useEffect(() => {
+    document.documentElement.classList.toggle('theme-dark', dark)
+    localStorage.setItem('portal:theme', dark ? 'dark' : 'light')
+  }, [dark])
+  useEffect(() => {
+    document.documentElement.classList.toggle('wall', wall)
+    localStorage.setItem('portal:wall', wall ? '1' : '0')
+    if (!wall && document.fullscreenElement) document.exitFullscreen?.().catch(() => {})
+  }, [wall])
+  const toggleWall = () => {
+    const next = !wall
+    setWall(next)
+    if (next) document.documentElement.requestFullscreen?.().catch(() => {})
+  }
   const [problems, setProblems] = useState([])
   const menuRef = useRef(null)
   const notifRef = useRef(null)
@@ -132,7 +150,7 @@ export default function Layout() {
     <div className="flex h-screen overflow-hidden bg-surface-900">
       {/* ── Sidebar (dark) ── */}
       {mobileOpen && <div className="fixed inset-0 bg-black/50 z-30 md:hidden" onClick={() => setMobileOpen(false)} />}
-      <aside className={`${mini ? 'md:w-[76px]' : 'md:w-64'} w-64 fixed md:static inset-y-0 left-0 z-40 ${mobileOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 flex flex-col bg-ink-950 shrink-0 transition-all duration-200`}>
+      <aside className={`${mini ? 'md:w-[76px]' : 'md:w-64'} w-64 fixed md:static inset-y-0 left-0 z-40 ${mobileOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 flex flex-col bg-ink-950 shrink-0 transition-all duration-200 ${wall ? '!hidden' : ''}`}>
         {/* Logo */}
         <div className="flex items-center gap-3 px-5 py-5 border-b border-ink-700">
           {mini ? (
@@ -318,6 +336,23 @@ export default function Layout() {
             )}
 
             <LiveStatus now={now} lastUpdated={lastUpdated} error={fetchError} />
+
+            <button
+              onClick={() => setDark(d => !d)}
+              className="p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-surface-700 transition-colors"
+              title={dark ? 'Light mode' : 'Dark mode'} aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+            >
+              {dark ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+
+            <button
+              onClick={toggleWall}
+              className="hidden md:inline-flex p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-surface-700 transition-colors"
+              title={wall ? 'Exit wall / TV mode' : 'Wall / TV mode (full screen, larger text, no sidebar)'}
+              aria-label={wall ? 'Exit wall mode' : 'Enter wall mode'}
+            >
+              {wall ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+            </button>
 
             <button
               onClick={() => window.dispatchEvent(new CustomEvent('portal:refresh'))}

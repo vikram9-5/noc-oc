@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 
 from database import init_db
-from routers import auth, dashboard, incidents, tickets, metrics, sla, reports, admin, hosts, snapshot, assistant, sops, wazuh, wazuh_policies, wazuh_security, rdp, patch
+from routers import auth, dashboard, incidents, tickets, metrics, sla, reports, admin, hosts, snapshot, assistant, sops, wazuh, wazuh_policies, wazuh_security, rdp, patch, trend
 from config import settings
 
 
@@ -11,6 +11,7 @@ from config import settings
 async def lifespan(app: FastAPI):
     await init_db()
     patch.start_autoscan()   # daily read-only patch scan (PATCH_AUTOSCAN*)
+    trend.start_trend_recorder()   # host-status snapshot every 5 min for real 24 h trends
     yield
 
 
@@ -60,6 +61,7 @@ app.include_router(wazuh_policies.router)
 app.include_router(wazuh_security.router)
 app.include_router(rdp.router)
 app.include_router(patch.router)
+app.include_router(trend.router)
 
 
 @app.get("/health")
