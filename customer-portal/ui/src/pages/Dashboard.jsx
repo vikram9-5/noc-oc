@@ -6,6 +6,7 @@ import StatCard, { statCardColor } from '../components/StatCard'
 import HostStatusDonut from '../components/HostStatusDonut'
 import DeviceTypeDonut from '../components/DeviceTypeDonut'
 import HostListModal from '../components/HostListModal'
+import DastCard from '../components/DastCard'
 import ResourceGauge from '../components/ResourceGauge'
 import Sparkline from '../components/Sparkline'
 import TrendChart from '../components/TrendChart'
@@ -437,6 +438,9 @@ export default function Dashboard() {
           </div>
         </div>
       )}
+
+      {/* Scheduled DAST (OWASP ZAP) result: admins only, always the last section */}
+      {user.is_admin && <DastCard />}
 
       {viewDeviceType && (
         <HostListModal deviceType={viewDeviceType} initialStatus={viewStatus} onClose={() => setViewDeviceType(null)} />

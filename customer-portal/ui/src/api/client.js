@@ -41,6 +41,10 @@ export const dashboardApi = {
   nvrCsv: () => api.get('/dashboard/nvr/csv', { responseType: 'blob' }),
 }
 
+export const securityApi = {
+  dast: () => api.get('/security/dast'),
+}
+
 export const hostsApi = {
   list: (deviceType) => api.get('/hosts', { params: deviceType ? { device_type: deviceType } : {} }),
 }

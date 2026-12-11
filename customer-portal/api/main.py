@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 
 from database import init_db
-from routers import auth, dashboard, incidents, tickets, metrics, sla, reports, admin, hosts, snapshot, assistant, sops, wazuh, wazuh_policies, wazuh_security, rdp, patch, trend
+from routers import auth, dashboard, incidents, tickets, metrics, sla, reports, admin, hosts, snapshot, assistant, sops, wazuh, wazuh_policies, wazuh_security, rdp, patch, trend, security_dast
 from config import settings
 
 
@@ -62,6 +62,7 @@ app.include_router(wazuh_security.router)
 app.include_router(rdp.router)
 app.include_router(patch.router)
 app.include_router(trend.router)
+app.include_router(security_dast.router)
 
 
 @app.get("/health")
