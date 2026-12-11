@@ -714,7 +714,7 @@ services:
   # qwen2.5 3B Q4 needs ~2.2GB RAM; cpus caps it so Zabbix/Postgres keep
   # headroom while it generates.
   ollama:
-    image: ollama/ollama:0.40.3
+    image: ollama/ollama:0.40.22
     container_name: ollama
     mem_limit: ${OLLAMA_MEM_LIMIT:-4g}
     cpus: ${OLLAMA_CPUS:-4}
@@ -898,61 +898,6 @@ services:
       retries: 3
 
   # ===========================================================================
-  # 18. RDP gateway (Apache Guacamole) -- added 2026-12-10, linked from GLPI assets
-  #     Internal only: no published ports; reached via nginx /guacamole/ (admin allowlist)
-  # ===========================================================================
-  guac-db:
-    profiles: ["guacamole"]   # off since 2026-12-11 (remote = Sysnet Central). Start: docker compose --profile guacamole up -d
-    image: postgres:15-alpine
-    container_name: guac-db
-    restart: unless-stopped
-    mem_limit: 256m
-    cpus: 0.25
-    logging: *default-logging
-    environment:
-      POSTGRES_DB: guacamole_db
-      POSTGRES_USER: guacamole_user
-      POSTGRES_PASSWORD: ${GUAC_DB_PASSWORD}
-    volumes:
-      - guac_db_data:/var/lib/postgresql/data
-      - ./guacamole/initdb.sql:/docker-entrypoint-initdb.d/initdb.sql:ro
-    networks:
-      - monitoring-net
-
-  guacd:
-    profiles: ["guacamole"]   # off since 2026-12-11 (remote = Sysnet Central). Start: docker compose --profile guacamole up -d
-    image: guacamole/guacd:1.5.5
-    container_name: guacd
-    restart: unless-stopped
-    mem_limit: 512m
-    cpus: 1.0
-    logging: *default-logging
-    networks:
-      - monitoring-net
-
-  guacamole:
-    profiles: ["guacamole"]   # off since 2026-12-11 (remote = Sysnet Central). Start: docker compose --profile guacamole up -d
-    image: guacamole/guacamole:1.5.5
-    container_name: guacamole
-    restart: unless-stopped
-    mem_limit: 768m
-    cpus: 1.0
-    logging: *default-logging
-    depends_on:
-      - guac-db
-      - guacd
-    environment:
-      GUACD_HOSTNAME: guacd
-      POSTGRESQL_HOSTNAME: guac-db
-      POSTGRESQL_DATABASE: guacamole_db
-      POSTGRESQL_USER: guacamole_user
-      POSTGRESQL_PASSWORD: ${GUAC_DB_PASSWORD}
-      TOTP_ENABLED: "true"
-      REMOTE_IP_VALVE_ENABLED: "true"
-    networks:
-      - monitoring-net
-
-  # ===========================================================================
   # 19. Remote support (MeshCentral) -- added 2026-12-10. Agent-based remote desktop/terminal/files.
   #     Internal only: no published ports; web + agents via nginx /mesh/ (TLS offload).
   # ===========================================================================
@@ -986,7 +931,6 @@ networks:
 # Volumes
 # =============================================================================
 volumes:
-  guac_db_data:
   snmptraps:
   postgres_data:
   glpi_mariadb_data:
