@@ -44,6 +44,7 @@ async def _windows_hosts() -> list[dict]:
 
 @router.get("/servers")
 async def list_servers(current_user: User = Depends(get_admin_user)):
+    raise HTTPException(410, "Server RDP list removed. Use Sysnet Central.")
     try:
         return await _windows_hosts()
     except Exception:

@@ -1,84 +1,33 @@
-import { useEffect, useState } from 'react'
-import toast from 'react-hot-toast'
-import { MonitorSmartphone, Globe, RefreshCw } from 'lucide-react'
-import { rdpApi } from '../api/client'
+import { MonitorSmartphone, ShieldCheck, Video, UserCheck, ExternalLink } from 'lucide-react'
 
+// Remote access is done only through Sysnet Central (MeshCentral agent): user consent,
+// session recording and MFA. The Guacamole browser RDP list and the mstsc (.rdp) download
+// were removed on 2026-12-11.
 export default function RemoteDesktop() {
-  const [rows, setRows] = useState([])
-  const [loading, setLoading] = useState(true)
-
-  const load = () => {
-    setLoading(true)
-    rdpApi.servers()
-      .then((r) => setRows(r.data))
-      .catch(() => toast.error('Could not load the server list'))
-      .finally(() => setLoading(false))
-  }
-  useEffect(load, [])
-
+  const point = (Icon, title, text) => (
+    <div className="flex gap-3">
+      <Icon size={20} className="text-brand-500 shrink-0 mt-0.5" />
+      <div><div className="font-medium text-ink-900">{title}</div><div className="text-sm text-ink-500">{text}</div></div>
+    </div>
+  )
   return (
     <div className="space-y-5">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-ink-900 flex items-center gap-2">
-            <MonitorSmartphone size={24} className="text-brand-500" /> Remote Desktop
-          </h1>
-          <p className="text-sm text-ink-500 mt-1">
-            Use <b>Sysnet Central</b> for remote access (agent based, user consent, session recording).{' '}
-            <b>Browser</b> opens a server through Guacamole where it has been set up.
-          </p>
-        </div>
-        <a href="/mesh/" target="_blank" rel="noopener noreferrer" className="btn-primary flex items-center gap-2 shrink-0">
-          <MonitorSmartphone size={16} /> Sysnet Central (agent remote)
-        </a>
-        <button onClick={load} className="btn-ghost flex items-center gap-2 shrink-0">
-          <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh
-        </button>
+      <div>
+        <h1 className="text-2xl font-bold text-ink-900 flex items-center gap-2">
+          <MonitorSmartphone size={24} className="text-brand-500" /> Remote Desktop
+        </h1>
+        <p className="text-sm text-ink-500 mt-1">All remote access goes through <b>Sysnet Central</b>.</p>
       </div>
-
-      <div className="card overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-ink-500 border-b border-ink-100">
-              <th className="py-3 px-4">Server</th>
-              <th className="py-3 px-4">IP</th>
-              <th className="py-3 px-4">Status</th>
-              <th className="py-3 px-4 text-right">Connect</th>
-            </tr>
-          </thead>
-          <tbody>
-            {!loading && rows.length === 0 && (
-              <tr><td colSpan={4} className="py-6 text-center text-ink-400">No Windows servers found.</td></tr>
-            )}
-            {rows.map((s) => (
-              <tr key={s.hostid} className="border-b border-ink-50 hover:bg-ink-50/50">
-                <td className="py-3 px-4 font-medium text-ink-900">{s.name}</td>
-                <td className="py-3 px-4 font-mono text-ink-600">{s.ip}</td>
-                <td className="py-3 px-4">
-                  <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                    s.status === 'up' ? 'bg-green-100 text-green-700'
-                      : s.status === 'down' ? 'bg-red-100 text-red-700' : 'bg-ink-100 text-ink-600'}`}>
-                    {s.status}
-                  </span>
-                </td>
-                <td className="py-3 px-4">
-                  <div className="flex justify-end gap-2">
-                    {s.guacamole ? (
-                      <a href={s.guacamole} target="_blank" rel="noopener noreferrer"
-                         className="btn-ghost flex items-center gap-1.5 text-xs">
-                        <Globe size={14} /> Browser
-                      </a>
-                    ) : (
-                      <span className="text-xs text-ink-400 self-center" title="Port 3389 not reachable from the gateway">
-                        Browser: not set up
-                      </span>
-                    )}
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className="card p-6 space-y-5 max-w-3xl">
+        <div className="grid md:grid-cols-3 gap-5">
+          {point(UserCheck, 'User consent', 'The user sees a prompt and must allow the session.')}
+          {point(Video, 'Recorded', 'Desktop sessions are recorded and kept for 30 days.')}
+          {point(ShieldCheck, 'MFA', 'Login needs your password and authenticator code.')}
+        </div>
+        <a href="/mesh/" target="_blank" rel="noopener noreferrer" className="btn-primary inline-flex items-center gap-2">
+          <MonitorSmartphone size={16} /> Open Sysnet Central <ExternalLink size={14} />
+        </a>
+        <p className="text-xs text-ink-400">Device not listed? Install the Sysnet Central agent on it from the device group page.</p>
       </div>
     </div>
   )
