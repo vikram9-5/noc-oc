@@ -238,6 +238,8 @@ fi
 [[ " $ALLOW " =~ " 0.0.0.0/0 " ]] && warn "ADMIN_ALLOW_CIDRS contains 0.0.0.0/0 -- Zabbix/Grafana/GLPI admin UIs are open to the whole internet"
 # nginx config was world-writable (666/777): anyone on the host could rewrite the proxy
 [ $DRY_RUN = 1 ] || { chmod 755 nginx nginx/ssl; chmod 644 nginx/nginx.conf nginx/ssl/server.crt; chmod 600 nginx/ssl/server.key; }
+# htpasswd: readable by the nginx worker (uid/gid 101 in nginx:alpine) only, not world-readable
+[ $DRY_RUN = 1 ] || { [ -f nginx/.htpasswd-vm ] && chgrp 101 nginx/.htpasswd-vm && chmod 640 nginx/.htpasswd-vm; }
 
 # =============================================================================
 step "Remote access + Patch & Scripts prerequisites"
