@@ -8,7 +8,6 @@ import DeviceTypeDonut from '../components/DeviceTypeDonut'
 import HostListModal from '../components/HostListModal'
 import ResourceGauge from '../components/ResourceGauge'
 import Sparkline from '../components/Sparkline'
-import HealthBanner from '../components/HealthBanner'
 import TrendChart from '../components/TrendChart'
 import DeviceTypeTable from '../components/DeviceTypeTable'
 import { StatusCard, SlaCard, CoverageCard } from '../components/KpiCards'
@@ -120,9 +119,6 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* NOC health summary: what needs attention first */}
-      <HealthBanner stats={stats} slaTarget={slaTarget} onStatus={st => openHosts('all', st)} />
-
       {/* KPI cards: every card opens a filtered host list */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7 gap-4">
         <StatusCard title="Total hosts" icon={Monitor} total={stats?.total_hosts ?? 0}
