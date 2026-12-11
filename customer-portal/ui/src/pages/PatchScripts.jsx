@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
 import { Wrench, RefreshCw, Play, FileCode2, ListChecks, Monitor, Download, Plus, X, Eye, ShieldCheck, Check, Ban, UserCheck, CalendarClock } from 'lucide-react'
 import { patchApi, authApi } from '../api/client'
+import QRCode from 'qrcode'
 
 const TABS = [
   { id: 'devices', label: 'Devices', icon: Monitor },
@@ -22,6 +23,13 @@ function MfaGate({ onDone }) {
   const [st, setSt] = useState(null)
   const [setup, setSetup] = useState(null)
   const [code, setCode] = useState('')
+  const [qr, setQr] = useState(null)
+  const [showKey, setShowKey] = useState(false)
+  // QR is drawn in the browser from the otpauth:// URI; the secret never leaves this page
+  useEffect(() => {
+    if (!setup?.otpauth_uri) return
+    QRCode.toDataURL(setup.otpauth_uri, { width: 220, margin: 1 }).then(setQr).catch(() => setShowKey(true))
+  }, [setup])
   useEffect(() => { authApi.mfaStatus().then((r) => setSt(r.data)).catch(() => setSt({ enrolled: false })) }, [])
   const start = async () => { try { setSetup((await authApi.mfaSetup()).data) } catch (e) { toast.error(e?.response?.data?.detail || 'Setup failed') } }
   const enable = async () => {
@@ -45,11 +53,19 @@ function MfaGate({ onDone }) {
       ) : (
         <>
           <ol className="text-sm text-ink-600 list-decimal pl-5 space-y-1">
-            <li>In the authenticator app choose <b>Add account → Enter a setup key</b>.</li>
-            <li>Account name: <b>Sysnet Portal</b>. Key (time-based):</li>
+            <li>Open Microsoft / Google Authenticator and choose <b>Add account → Scan a QR code</b>.</li>
+            <li>Scan the code below, then type the 6-digit code it shows.</li>
           </ol>
-          <div className="font-mono text-sm bg-ink-50 rounded-xl p-3 break-all select-all">{setup.secret.replace(/(.{4})/g, '$1 ').trim()}</div>
-          <p className="text-xs text-ink-500">This key is shown only once. Do not screenshot or share it.</p>
+          {qr && <img src={qr} alt="MFA QR code" width={220} height={220} className="rounded-xl border border-ink-100" />}
+          {!showKey ? (
+            <button type="button" className="text-xs text-brand-600 hover:underline" onClick={() => setShowKey(true)}>Can't scan? Enter the key manually</button>
+          ) : (
+            <>
+              <p className="text-xs text-ink-600">Choose <b>Enter a setup key</b>, account name <b>Sysnet Portal</b>, time-based:</p>
+              <div className="font-mono text-sm bg-ink-50 rounded-xl p-3 break-all select-all">{setup.secret.replace(/(.{4})/g, '$1 ').trim()}</div>
+            </>
+          )}
+          <p className="text-xs text-ink-500">Shown only once. Do not screenshot or share the QR code or key.</p>
           <div className="flex gap-2 items-center">
             <input className="input w-40 tracking-widest text-center" maxLength={6} inputMode="numeric" placeholder="123456" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
             <button className="btn-primary" onClick={enable} disabled={code.length !== 6}>Verify &amp; enable</button>
