@@ -163,6 +163,7 @@ export const patchApi = {
   start: (b) => api.post('/patch/runs', b),
   runs: () => api.get('/patch/runs'),
   run: (id) => api.get(`/patch/runs/${id}`),
+  cancel: (id) => api.post(`/patch/runs/${id}/cancel`),
   csv: (id) => api.get(`/patch/runs/${id}/csv`, { responseType: 'blob' }),
   review: (id, decision, comment) => api.post(`/patch/scripts/${id}/review`, { decision, comment }),
   approvers: () => api.get('/patch/approvers'),

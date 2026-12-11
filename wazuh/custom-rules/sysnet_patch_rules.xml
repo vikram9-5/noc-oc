@@ -116,4 +116,22 @@
     <description>Sysnet portal: MFA reset attempt by $(dstuser) without MFA session (blocked)</description>
   </rule>
 
+  <rule id="100418" level="10">
+    <if_sid>100400</if_sid>
+    <field name="event">^admin_user_created$</field>
+    <description>Sysnet portal: account $(target) created by $(dstuser) (admin=$(is_admin))</description>
+  </rule>
+
+  <rule id="100419" level="8">
+    <if_sid>100400</if_sid>
+    <field name="event">^admin_user_create_blocked$|^patch_approver_grant_blocked$</field>
+    <description>Sysnet portal: $(event) by $(dstuser) for $(target) ($(reason))</description>
+  </rule>
+
+  <rule id="100420" level="5">
+    <if_sid>100400</if_sid>
+    <field name="event">^patch_run_cancelled$</field>
+    <description>Patch &amp; Scripts: run $(run_id) cancelled by $(dstuser)</description>
+  </rule>
+
 </group>

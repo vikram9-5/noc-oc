@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from database import get_db
 from models import User, Tenant, AuditLog
 from auth import get_admin_user, get_password_hash
+from security import sec_event
 from schemas import TenantCreate, TenantOut, UserCreate, UserOut
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -84,9 +85,15 @@ async def list_users(
 @router.post("/users", response_model=UserOut)
 async def create_user(
     body: UserCreate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     _admin: User = Depends(get_admin_user),
 ):
+    ip = request.headers.get("x-real-ip") or (request.client.host if request.client else None)
+    if body.is_admin and not getattr(request.state, "mfa", False):
+        # audit 2026-12-11 (D-H1): new admin accounts only from an MFA-verified session
+        sec_event("admin_user_create_blocked", user=_admin.email, src_ip=ip, target=body.email, reason="caller_without_mfa")
+        raise HTTPException(status_code=403, detail="Creating an admin needs your session to be signed in with MFA")
     existing = await db.execute(select(User).where(User.email == body.email))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Email already registered")
@@ -99,7 +106,9 @@ async def create_user(
         is_active=True,
     )
     db.add(user)
+    db.add(AuditLog(user_id=_admin.id, action="admin.user.create", detail=f"{body.email} admin={body.is_admin}", ip_address=ip))
     await db.commit()
+    sec_event("admin_user_created", user=_admin.email, src_ip=ip, target=body.email, is_admin=bool(body.is_admin))
     from sqlalchemy.orm import selectinload
     result = await db.execute(
         select(User).where(User.email == body.email).options(selectinload(User.tenant))

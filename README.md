@@ -1086,3 +1086,14 @@ go to `/root/sysnet-remote-access-credentials.txt`.
 Site-specific values to review on a new site: the Guacamole host map in `nginx/nginx.conf`
 (`map $arg_h $guac_client`) and `GUAC_CONNECTIONS` in `routers/rdp.py` (connection ids are
 created in the Guacamole UI per site).
+
+### Patch & Scripts execution model (Phase 1, Dec 2026)
+
+- Every script runs inside a fixed wrapper on the device: it writes the approved body to a temp file, runs it in a
+  child process with a **device-side timeout** (process tree killed), and returns `__SYSNET_RESULT` with the real
+  **exit code**, duration and **run-as account**. Status: `success` only when exit code 0 and no `[FAILED]` item;
+  `unknown` when no result came back.
+- Duplicate protection (409 while the same script is queued/running on a device) and **Cancel** for not-yet-sent devices.
+- Output is redacted (passwords, tokens, keys) and removed after `PATCH_OUTPUT_RETENTION_DAYS` (default 180).
+- New admins can only be created from an MFA session; approvers must have MFA and an account older than 24 h.
+- Rotate the Sysnet Central automation token: `sudo scripts/rotate_mesh_token.sh` (90-day expiry, old tokens deleted).

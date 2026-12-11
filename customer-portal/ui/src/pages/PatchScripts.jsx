@@ -15,6 +15,7 @@ const STATUS = {
   success: 'bg-green-100 text-green-700', failed: 'bg-red-100 text-red-700', denied: 'bg-red-100 text-red-700',
   timeout: 'bg-amber-100 text-amber-700', interrupted: 'bg-amber-100 text-amber-700', offline: 'bg-ink-100 text-ink-600',
   running: 'bg-blue-100 text-blue-700', queued: 'bg-blue-50 text-blue-600',
+  cancelled: 'bg-ink-100 text-ink-500', unknown: 'bg-amber-100 text-amber-700',
 }
 const Pill = ({ cls, children }) => <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${cls}`}>{children}</span>
 const APPROVAL = { approved: 'bg-green-100 text-green-700', pending: 'bg-amber-100 text-amber-700', rejected: 'bg-red-100 text-red-700' }
@@ -196,6 +197,12 @@ export default function PatchScripts() {
     } catch (e) {
       toast.error(errMsg(e, 'Could not start the run'))
     } finally { setBusy(false) }
+  }
+
+  const cancelRun = async (id) => {
+    if (!window.confirm('Cancel devices that have not started yet? A script already running on a device keeps running until it finishes or hits its timeout.')) return
+    try { const r = await patchApi.cancel(id); toast.success(`${r.data.cancelled} cancelled, ${r.data.still_running} already running`); openRun(id) }
+    catch (e) { toast.error(errMsg(e, 'Cancel failed')) }
   }
 
   const csv = async (id) => {
@@ -399,8 +406,13 @@ export default function PatchScripts() {
                     <div className="font-semibold text-ink-900">Run #{runDetail.id}: {runDetail.script_name} (v{runDetail.script_version})</div>
                     <div className="text-xs text-ink-500">approved by {runDetail.approved_by || '—'} · run by {runDetail.requested_by} from {runDetail.ip_address} · {fmt(runDetail.created_at)} · sha256 {runDetail.script_sha256.slice(0, 12)}…</div>
                   </div>
-                  <button onClick={() => csv(runDetail.id)} className="btn-ghost text-xs flex items-center gap-1"><Download size={14} /> CSV</button>
+                  <div className="flex gap-2">
+                    {runDetail.results.some((x) => x.status === 'queued' || x.status === 'running') && (
+                      <button onClick={() => cancelRun(runDetail.id)} className="btn-ghost text-xs flex items-center gap-1 text-red-600"><X size={14} /> Cancel</button>)}
+                    <button onClick={() => csv(runDetail.id)} className="btn-ghost text-xs flex items-center gap-1"><Download size={14} /> CSV</button>
+                  </div>
                 </div>
+                {runDetail.cancelled_by && <div className="text-xs text-ink-500">Cancelled by {runDetail.cancelled_by} · {fmt(runDetail.cancelled_at)}</div>}
                 {runDetail.results.map((x) => (
                   <details key={x.id} className="border border-ink-100 rounded-xl">
                     <summary className="px-4 py-2 cursor-pointer flex items-center gap-3 text-sm">
@@ -408,6 +420,9 @@ export default function PatchScripts() {
                       <Pill cls={STATUS[x.status] || ''}>{x.status}</Pill>
                       {x.missing_count != null && <span className="text-xs text-ink-500">missing: {x.missing_count}</span>}
                       {x.reboot_required ? <span className="text-xs text-amber-600">reboot required</span> : null}
+                      {x.exit_code != null && <span className={`text-xs ${x.exit_code === 0 ? 'text-ink-500' : 'text-red-600'}`}>exit {x.exit_code}</span>}
+                      {x.duration_ms != null && <span className="text-xs text-ink-400">{(x.duration_ms / 1000).toFixed(1)}s</span>}
+                      {x.run_as && <span className="text-xs text-ink-400">as {x.run_as}</span>}
                     </summary>
                     <pre className="px-4 pb-3 text-xs whitespace-pre-wrap text-ink-700 max-h-80 overflow-y-auto">{x.output || '(no output yet)'}</pre>
                   </details>

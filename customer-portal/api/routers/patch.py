@@ -26,7 +26,7 @@ from typing import Optional
 from auth import get_admin_user
 from database import Base, get_db, AsyncSessionLocal
 from models import User, AuditLog
-from security import sec_event
+from security import sec_event, UserMFA
 
 router = APIRouter(prefix="/api/patch", tags=["patch"])
 
@@ -36,6 +36,8 @@ MAX_DEVICES = 50
 CONFIRM_ABOVE = 5
 CONCURRENCY = 10
 OUTPUT_CAP = 64 * 1024
+APPROVER_MIN_ACCOUNT_AGE_H = 24
+OUTPUT_RETENTION_DAYS = int(os.environ.get("PATCH_OUTPUT_RETENTION_DAYS", "180"))
 
 
 # ---------------------------------------------------------------- models
@@ -94,6 +96,8 @@ class PatchRun(Base):
     created_at: Mapped[DateTime] = mapped_column(DateTime, server_default=func.now())
     approved_by: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     approved_at: Mapped[Optional[DateTime]] = mapped_column(DateTime, nullable=True)
+    cancelled_by: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    cancelled_at: Mapped[Optional[DateTime]] = mapped_column(DateTime, nullable=True)
 
 
 class PatchResult(Base):
@@ -102,12 +106,15 @@ class PatchResult(Base):
     run_id: Mapped[int] = mapped_column(Integer, ForeignKey("patch_runs.id"), index=True)
     node_id: Mapped[str] = mapped_column(String(200), index=True)
     node_name: Mapped[str] = mapped_column(String(200))
-    status: Mapped[str] = mapped_column(String(20))            # queued|running|success|failed|offline|denied|timeout|interrupted
+    status: Mapped[str] = mapped_column(String(20))            # queued|running|success|failed|offline|denied|timeout|interrupted|cancelled|unknown
     missing_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     reboot_required: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     output: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     started_at: Mapped[Optional[DateTime]] = mapped_column(DateTime, nullable=True)
     finished_at: Mapped[Optional[DateTime]] = mapped_column(DateTime, nullable=True)
+    exit_code: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    run_as: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    duration_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
 
 # ---------------------------------------------------------------- built-in library
@@ -209,7 +216,9 @@ def _builtin_approval(risk: str) -> dict:
 _MIGRATIONS = {
     "patch_script_versions": [("status", "VARCHAR(20)"), ("approved_by", "VARCHAR(200)"), ("approved_at", "DATETIME"),
                               ("review_comment", "VARCHAR(500)")],
-    "patch_runs": [("approved_by", "VARCHAR(200)"), ("approved_at", "DATETIME")],
+    "patch_runs": [("approved_by", "VARCHAR(200)"), ("approved_at", "DATETIME"),
+                   ("cancelled_by", "VARCHAR(200)"), ("cancelled_at", "DATETIME")],
+    "patch_results": [("exit_code", "INTEGER"), ("run_as", "VARCHAR(100)"), ("duration_ms", "INTEGER")],
 }
 
 _seeded = False
@@ -318,44 +327,129 @@ async def _devices() -> list[dict]:
 
 
 # ---------------------------------------------------------------- run engine
+# Every library script is executed inside a fixed wrapper (Phase 1, audit 2026-12-11). The wrapper is NOT part
+# of the approved body/hash: it only (1) writes the approved body to a temp file, (2) runs it in a child
+# process with an agent-side timeout that kills the process tree, and (3) prints one line
+#   __SYSNET_RESULT={"exit":<code|null>,"timeout":<bool>,"ms":<n>,"user":"<account>"}
+# so the portal records the real exit code, duration and run-as account instead of guessing from text.
+WRAPPER_VERSION = 1
 _PAT_MISSING = re.compile(r"MISSING_COUNT=(\d+)")
 _PAT_REBOOT = re.compile(r"REBOOT_REQUIRED=(True|False)", re.I)
+_PAT_RESULT = re.compile(r"^__SYSNET_RESULT=(\{.*\})\s*$", re.M)
+_PAT_ITEM_FAIL = re.compile(r"^\[(FAILED|ABORTED)\]|winget not found", re.M)
+
+
+def _wrap(body: str, platform: str, timeout_s: int) -> str:
+    b64 = base64.b64encode(body.encode("utf-8")).decode()
+    if platform == "windows":
+        return (
+            "$ErrorActionPreference='Continue';"
+            "$f=Join-Path $env:windir ('Temp\\sysnet-'+[guid]::NewGuid().ToString('N')+'.ps1');"
+            f"[IO.File]::WriteAllText($f,[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{b64}')),(New-Object Text.UTF8Encoding $true));"
+            "$psi=New-Object Diagnostics.ProcessStartInfo;$psi.FileName=\"$env:windir\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\";"
+            "$psi.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"'+$f+'\"';"
+            "$psi.UseShellExecute=$false;$psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true;$psi.CreateNoWindow=$true;"
+            "$sw=[Diagnostics.Stopwatch]::StartNew();$p=[Diagnostics.Process]::Start($psi);"
+            "$o=$p.StandardOutput.ReadToEndAsync();$e=$p.StandardError.ReadToEndAsync();"
+            f"$to=-not $p.WaitForExit({int(timeout_s) * 1000});"
+            "if($to){& taskkill.exe /PID $p.Id /T /F 2>&1 | Out-Null;[void]$p.WaitForExit(10000)};"
+            "$out=$o.Result;$err=$e.Result;Remove-Item $f -Force -ErrorAction SilentlyContinue;"
+            "if($out){$out.TrimEnd()};if($err){'--- stderr ---';$err.TrimEnd()};"
+            "$rc=$null;if(-not $to){$rc=$p.ExitCode};"
+            "'__SYSNET_RESULT='+(@{exit=$rc;timeout=$to;ms=$sw.ElapsedMilliseconds;"
+            "user=[Security.Principal.WindowsIdentity]::GetCurrent().Name}|ConvertTo-Json -Compress)"
+        )
+    t = int(timeout_s)
+    return (
+        "F=$(mktemp /tmp/sysnet-XXXXXX); "
+        f"printf '%s' '{b64}' | base64 -d > \"$F\" 2>/dev/null || printf '%s' '{b64}' | base64 -D > \"$F\"; "
+        "SH=$(command -v bash || echo /bin/sh); S=$(date +%s); "
+        f"if command -v timeout >/dev/null 2>&1; then timeout -k 10 {t} \"$SH\" \"$F\" 2>&1; RC=$?; [ $RC -eq 124 ] && TO=true || TO=false; "
+        f"else perl -e 'alarm shift; exec @ARGV' {t} \"$SH\" \"$F\" 2>&1; RC=$?; [ $RC -eq 142 ] && TO=true || TO=false; fi; "
+        "rm -f \"$F\"; MS=$(( ($(date +%s) - S) * 1000 )); [ \"$TO\" = true ] && RC=null; "
+        "echo \"__SYSNET_RESULT={\\\"exit\\\":$RC,\\\"timeout\\\":$TO,\\\"ms\\\":$MS,\\\"user\\\":\\\"$(id -un)\\\"}\""
+    )
+
+
+_REDACT = [
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S), "[private key redacted]"),
+    (re.compile(r"(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|client[_-]?secret)\b(\s*[:=]\s*)(\S+)"), r"\1\2[redacted]"),
+    (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{12,}"), "Bearer [redacted]"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[aws key redacted]"),
+    (re.compile(r"\b(ghp|github_pat|glpat|xox[bp])_?[A-Za-z0-9_-]{16,}"), "[token redacted]"),
+]
+
+
+def _redact(text: str) -> str:
+    for pat, sub in _REDACT:
+        text = pat.sub(sub, text)
+    return text
+
+
+def _interpret(out: str):
+    """-> (status, cleaned_output, exit_code, run_as, duration_ms) from the wrapper output."""
+    m = None
+    for m in _PAT_RESULT.finditer(out):
+        pass
+    if m is None:
+        return "unknown", out, None, None, None
+    try:
+        r = json.loads(m.group(1))
+    except Exception:
+        return "unknown", out, None, None, None
+    clean = (out[:m.start()] + out[m.end():]).strip()
+    rc, to = r.get("exit"), bool(r.get("timeout"))
+    if to:
+        st = "timeout"
+    elif rc is None:
+        st = "unknown"
+    elif rc != 0 or _PAT_ITEM_FAIL.search(clean):
+        st = "failed"
+    else:
+        st = "success"
+    return st, clean, rc, (str(r.get("user") or "")[:100] or None), (int(r["ms"]) if isinstance(r.get("ms"), (int, float)) else None)
 
 
 async def _run_one(sem: asyncio.Semaphore, res_id: int, node_id: str, body: str, platform: str, timeout_s: int):
     async with sem:
         async with AsyncSessionLocal() as db:
             r = await db.get(PatchResult, res_id)
+            if r.status != "queued":   # cancelled while waiting
+                return
             r.status, r.started_at = "running", datetime.now()
             await db.commit()
-        status, out = "failed", ""
+        status, out, rc, run_as, dur = "failed", "", None, None, None
         try:
             m = await _mesh({"action": "runcommands", "nodeids": [node_id], "type": 2 if platform == "windows" else 0,
-                             "cmds": body, "runAsUser": 0, "reply": True, "responseid": f"portal{res_id}"},
-                            "runcommands", timeout_s)
+                             "cmds": _wrap(body, platform, timeout_s), "runAsUser": 0, "reply": True,
+                             "responseid": f"portal{res_id}"},
+                            "runcommands", timeout_s + 90)
             out = str(m.get("result", ""))
             if out in ("Access denied",):
                 status = "denied"
             elif out in ("Agent not connected", "Invalid nodeid"):
                 status = "offline"
             else:
-                status = "failed" if re.search(r"\b(FAILED|ABORTED)\b|winget not found|Exception|is not recognized", out) else "success"
+                status, out, rc, run_as, dur = _interpret(out)
         except asyncio.TimeoutError:
-            status, out = "timeout", f"No reply within {timeout_s}s (the script may still be running on the device)."
+            status, out = "timeout", f"No reply within {timeout_s + 90}s (agent-side timeout is {timeout_s}s; the device may have rebooted or lost connection)."
         except HTTPException as e:
             out = e.detail
         except Exception as e:  # network etc.
             out = f"Error: {type(e).__name__}"
+        out = _redact(out)
         mc = _PAT_MISSING.findall(out)
         rb = _PAT_REBOOT.findall(out)
         async with AsyncSessionLocal() as db:
             r = await db.get(PatchResult, res_id)
             r.status, r.output, r.finished_at = status, out[:OUTPUT_CAP], datetime.now()
+            r.exit_code, r.run_as, r.duration_ms = rc, run_as, dur
             r.missing_count = int(mc[-1]) if mc else None
             r.reboot_required = (1 if rb[-1].lower() == "true" else 0) if rb else None
             await db.commit()
-            sec_event("patch_result", run_id=r.run_id, device=r.node_name, status=status, missing_count=r.missing_count,
-                      reboot_required=r.reboot_required)
+            sec_event("patch_result", run_id=r.run_id, device=r.node_name, status=status, exit_code=rc, run_as=run_as,
+                      duration_ms=dur, missing_count=r.missing_count, reboot_required=r.reboot_required,
+                      wrapper=WRAPPER_VERSION)
 
 
 async def _run_all(jobs):
@@ -401,6 +495,7 @@ def _sdict(s: PatchScript, body=True, ver: Optional[PatchScriptVersion] = None):
 def _rdict(r: PatchResult):
     return {"id": r.id, "node_id": r.node_id, "node_name": r.node_name, "status": r.status,
             "missing_count": r.missing_count, "reboot_required": r.reboot_required, "output": r.output,
+            "exit_code": r.exit_code, "run_as": r.run_as, "duration_ms": r.duration_ms,
             "started_at": r.started_at.isoformat() if r.started_at else None,
             "finished_at": r.finished_at.isoformat() if r.finished_at else None}
 
@@ -493,6 +588,12 @@ async def edit_script(sid: int, body: ScriptIn, request: Request, db: AsyncSessi
     return _sdict(s)
 
 
+async def _busy_nodes(db: AsyncSession, script_id: int, ids: list) -> list:
+    q = (select(PatchResult.node_id).join(PatchRun, PatchRun.id == PatchResult.run_id)
+         .where(PatchRun.script_id == script_id, PatchResult.node_id.in_(ids), PatchResult.status.in_(["queued", "running"])))
+    return list(dict.fromkeys(r[0] for r in (await db.execute(q)).all()))
+
+
 @router.post("/runs")
 async def start_run(body: RunIn, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_patch_user)):
     await _ensure(db)
@@ -524,6 +625,11 @@ async def start_run(body: RunIn, request: Request, db: AsyncSession = Depends(ge
     wrong = [devs[i]["name"] for i in ids if devs[i]["platform"] != s.platform]
     if wrong:
         raise HTTPException(400, f"Script is for {s.platform}; not valid for: {', '.join(wrong[:5])}")
+    busy = await _busy_nodes(db, s.id, ids)
+    if busy:
+        sec_event("patch_run_blocked", user=user.email, src_ip=_ipr(request), script=s.name, version=s.version, reason="duplicate")
+        raise HTTPException(409, "Already queued or running on: " + ", ".join(devs[i]["name"] for i in busy[:5])
+                            + ". Wait for it to finish or cancel that run.")
     run = PatchRun(script_id=s.id, script_name=s.name, script_version=s.version, script_sha256=s.sha256,
                    requested_by=user.email, ip_address=_ipr(request),
                    note=body.note, device_count=len(ids), approved_by=ver.approved_by, approved_at=ver.approved_at)
@@ -576,6 +682,7 @@ async def run_detail(rid: int, db: AsyncSession = Depends(get_db), user: User = 
     return {"id": r.id, "script_name": r.script_name, "script_version": r.script_version, "script_sha256": r.script_sha256,
             "requested_by": r.requested_by, "ip_address": r.ip_address, "note": r.note,
             "approved_by": r.approved_by, "approved_at": r.approved_at.isoformat() if r.approved_at else None,
+            "cancelled_by": r.cancelled_by, "cancelled_at": r.cancelled_at.isoformat() if r.cancelled_at else None,
             "created_at": r.created_at.isoformat() if r.created_at else None, "results": [_rdict(x) for x in res]}
 
 
@@ -585,13 +692,36 @@ async def run_csv(rid: int, db: AsyncSession = Depends(get_db), user: User = Dep
     import csv, io
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["run_id", "script", "version", "requested_by", "device", "status", "missing_count", "reboot_required", "started", "finished", "output_first_line"])
+    w.writerow(["run_id", "script", "version", "sha256", "approved_by", "requested_by", "device", "status", "exit_code", "run_as",
+                "duration_s", "missing_count", "reboot_required", "started", "finished", "output_first_line"])
     for x in d["results"]:
         first = (x["output"] or "").strip().splitlines()[:1]
-        w.writerow([d["id"], d["script_name"], d["script_version"], d["requested_by"], x["node_name"], x["status"],
+        w.writerow([d["id"], d["script_name"], d["script_version"], d["script_sha256"], d["approved_by"], d["requested_by"],
+                    x["node_name"], x["status"], x["exit_code"], x["run_as"],
+                    round(x["duration_ms"] / 1000, 1) if x["duration_ms"] is not None else None,
                     x["missing_count"], x["reboot_required"], x["started_at"], x["finished_at"], first[0][:200] if first else ""])
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="patch-run-{rid}.csv"'})
+
+
+@router.post("/runs/{rid}/cancel")
+async def cancel_run(rid: int, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_patch_user)):
+    """Cancel devices that have not been dispatched yet. A script already sent to a device cannot be stopped from here;
+    the agent-side timeout still ends it."""
+    r = await db.get(PatchRun, rid)
+    if not r:
+        raise HTTPException(404, "Run not found")
+    rows = (await db.execute(select(PatchResult).where(PatchResult.run_id == rid, PatchResult.status == "queued"))).scalars().all()
+    running = (await db.execute(select(sqlfunc.count()).select_from(PatchResult)
+                                .where(PatchResult.run_id == rid, PatchResult.status == "running"))).scalar()
+    for x in rows:
+        x.status, x.finished_at = "cancelled", datetime.now()
+        x.output = f"Cancelled by {user.email} before it was sent to the device."
+    r.cancelled_by, r.cancelled_at = user.email, datetime.now()
+    await _audit(db, user, request, "patch.run.cancel", f"run {rid}: {len(rows)} cancelled, {running} already running")
+    await db.commit()
+    sec_event("patch_run_cancelled", user=user.email, src_ip=_ipr(request), run_id=rid, cancelled=len(rows), still_running=running)
+    return {"cancelled": len(rows), "still_running": running}
 
 
 # ---------------------------------------------------------------- approvals (audit P1: PS-01/PS-02)
@@ -648,6 +778,14 @@ async def grant_approver(body: ApproverIn, request: Request, db: AsyncSession = 
     target = await db.get(User, body.user_id)
     if not target or not target.is_admin or not target.is_active:
         raise HTTPException(400, "Approvers must be active portal admins")
+    # audit 2026-12-11 (D-H1): a freshly created admin cannot become an approver, so one admin cannot
+    # create a second account and approve their own scripts the same day; and approvers must use MFA
+    if target.created_at and (datetime.utcnow() - target.created_at) < timedelta(hours=APPROVER_MIN_ACCOUNT_AGE_H):
+        sec_event("patch_approver_grant_blocked", user=user.email, src_ip=_ipr(request), target=target.email, reason="new_account")
+        raise HTTPException(403, f"Account is younger than {APPROVER_MIN_ACCOUNT_AGE_H} hours; it cannot be an approver yet")
+    mfa = await db.get(UserMFA, target.id)
+    if not mfa or not mfa.enabled:
+        raise HTTPException(400, "The approver must set up MFA first")
     if await db.get(PatchApprover, body.user_id):
         return {"ok": True}
     db.add(PatchApprover(user_id=body.user_id, granted_by=user.email))
@@ -724,6 +862,12 @@ async def run_autoscan(trigger: str = "schedule", by: str = AUTOSCAN_USER) -> li
             targets = [d for d in devs if d["platform"] == plat]
             if not targets:
                 continue
+            s0 = (await db.execute(select(PatchScript).where(PatchScript.key == name))).scalar_one_or_none()
+            if s0:
+                busy = set(await _busy_nodes(db, s0.id, [d["id"] for d in targets]))
+                targets = [d for d in targets if d["id"] not in busy]
+                if not targets:
+                    continue
             s = (await db.execute(select(PatchScript).where(PatchScript.key == name))).scalar_one_or_none()
             ver = await _current_version(db, s) if s else None
             if not s or not s.enabled or s.category != "scan" or ver is None or (ver.status or "") != "approved" \
@@ -760,9 +904,29 @@ async def run_autoscan(trigger: str = "schedule", by: str = AUTOSCAN_USER) -> li
 _autoscan_state = {"last_error": None}
 
 
+async def _retention():
+    """Once a day: drop script output older than PATCH_OUTPUT_RETENTION_DAYS (metadata, status and exit code stay)."""
+    if _autoscan_state.get("retention") == datetime.now().date():
+        return
+    _autoscan_state["retention"] = datetime.now().date()
+    cut = datetime.now() - timedelta(days=OUTPUT_RETENTION_DAYS)
+    async with AsyncSessionLocal() as db:
+        rows = (await db.execute(select(PatchResult).where(PatchResult.finished_at < cut, PatchResult.output.is_not(None),
+                                                           ~PatchResult.output.like("[output removed%")))).scalars().all()
+        for x in rows:
+            x.output = f"[output removed after {OUTPUT_RETENTION_DAYS} days]"
+        if rows:
+            await db.commit()
+            sec_event("patch_output_retention", removed=len(rows), days=OUTPUT_RETENTION_DAYS)
+
+
 async def _autoscan_loop():
     await asyncio.sleep(30)
     while True:
+        try:
+            await _retention()
+        except Exception:
+            pass
         try:
             cfg = _autoscan_cfg()
             now = datetime.now()
