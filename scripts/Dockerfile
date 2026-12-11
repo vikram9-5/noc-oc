@@ -3,18 +3,20 @@ FROM python:3.11-slim
 LABEL maintainer="Zabbix Stack"
 LABEL description="Zabbix one-shot automation: retention, auto-tag, event correlation"
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel jaraco.context && pip install --no-cache-dir -r requirements.txt
 
 COPY *.py .
 
 ENV PYTHONUNBUFFERED=1
+RUN useradd -r -u 10001 -s /usr/sbin/nologin app
+USER 10001
 
 # Default: run all automation scripts in sequence.
 # NOTE (production audit): this used to call the older auto_tag.py, but

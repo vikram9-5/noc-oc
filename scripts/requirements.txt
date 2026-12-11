@@ -1,2 +1,2 @@
 # Zabbix Automation Script Dependencies
-requests==2.32.3
+requests>=2.33.0  # CVE-2024-47081, CVE-2026-25645

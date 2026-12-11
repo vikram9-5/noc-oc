@@ -3,7 +3,8 @@ FROM python:3.12-slim
 WORKDIR /app
 
 # System deps for reportlab PDF generation
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# apt-get upgrade: pick up Debian security fixes newer than the base image (SAST 2026-12-11)
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     gcc libpq-dev curl putty-tools \
     && rm -rf /var/lib/apt/lists/*
 
@@ -13,7 +14,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 # Create data directory for SQLite
-RUN mkdir -p /data
+# Run as an unprivileged user (SAST H3). /data, the security log and the mesh token
+# file on the host are owned by uid 10001 (install.sh / harden step sets this).
+RUN useradd -r -u 10001 -m -d /home/app -s /usr/sbin/nologin app && mkdir -p /data /var/log/sysnet && chown app /data /var/log/sysnet
+USER 10001
 
 EXPOSE 8000
 
