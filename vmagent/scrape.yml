@@ -28,10 +28,10 @@ scrape_configs:
     metrics_path: /grafana/metrics
 
   # Host metrics of this Zabbix server (CPU, RAM, disk, network).
-  # node-exporter publishes port 9100 on the host, so it is scraped via the host IP.
+  # node-exporter runs in the stack (docker-compose service node-exporter, monitoring-net).
   - job_name: 'node'
     static_configs:
-      - targets: ['10.20.31.32:9100']
+      - targets: ['node-exporter:9100']
         labels:
           host: 'zabbixnic'
     metrics_path: /metrics

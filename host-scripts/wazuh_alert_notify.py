@@ -9,7 +9,6 @@ from email.mime.text import MIMEText
 MIN_LEVEL = int(os.environ.get("WAZUH_NOTIFY_MIN_LEVEL", "12"))
 MAX_ITEMS = 25
 STATE = "/var/lib/wazuh-alerter/state.json"
-DASH = "https://10.20.31.32/wazuh/app/threat-hunting"
 
 def envfile(p):
     d = {}
@@ -18,7 +17,9 @@ def envfile(p):
         if l and not l.startswith("#") and "=" in l:
             k, v = l.split("=", 1); d[k.strip()] = v.strip().strip("\x27'")
     return d
-Z = envfile("/home/rajeev/zabbix-stack/.env")
+STACK = os.environ.get("STACK_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+Z = envfile(os.path.join(STACK, ".env"))
+DASH = f"https://{Z.get('SERVER_IP', 'localhost')}/wazuh/app/threat-hunting"
 W = envfile("/opt/wazuh-poc/wazuh-docker/single-node/.env")
 CTX = ssl.create_default_context(cafile="/opt/wazuh-poc/wazuh-docker/single-node/config/wazuh_indexer_ssl_certs/root-ca.pem")
 CTX.check_hostname = False

@@ -9,7 +9,9 @@
 # =============================================================================
 set -uo pipefail
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
-TARGET="${DAST_TARGET:-https://10.20.31.32/portal/}"
+STACK="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SERVER_IP="$(grep -m1 '^SERVER_IP=' "$STACK/.env" 2>/dev/null | cut -d= -f2- | tr -d '"\047 ')"
+TARGET="${DAST_TARGET:-https://${SERVER_IP:-127.0.0.1}/portal/}"
 IMAGE="${DAST_IMAGE:-zaproxy/zap-stable}"
 SPIDER_MIN="${DAST_SPIDER_MINUTES:-3}"
 OUT=/var/lib/sysnet-dast; PUB=/var/log/sysnet-portal

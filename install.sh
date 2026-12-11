@@ -236,6 +236,9 @@ else
     docker ps --format '{{.Names}}' | grep -qx nginx-proxy && docker exec nginx-proxy nginx -s reload >/dev/null 2>&1 || true
 fi
 [[ " $ALLOW " =~ " 0.0.0.0/0 " ]] && warn "ADMIN_ALLOW_CIDRS contains 0.0.0.0/0 -- Zabbix/Grafana/GLPI admin UIs are open to the whole internet"
+# Wazuh dashboard is published on ${SERVER_IP}:5443 (scripts/install_wazuh.sh): point the /wazuh/ proxy at this host
+if [ $DRY_RUN = 1 ]; then plan "point nginx /wazuh/ proxy at https://$SERVER_IP:5443"
+else sed -i -E "s#proxy_pass https://[^/;]+:5443;#proxy_pass https://$SERVER_IP:5443;#" nginx/nginx.conf; fi
 # nginx config was world-writable (666/777): anyone on the host could rewrite the proxy
 [ $DRY_RUN = 1 ] || { chmod 755 nginx nginx/ssl; chmod 644 nginx/nginx.conf nginx/ssl/server.crt; chmod 600 nginx/ssl/server.key; }
 # customer-portal-api runs as uid 10001 (non-root): give it its log dir and mesh token file
@@ -403,7 +406,7 @@ fi
 step "Remote access bootstrap (Sysnet Central, Patch & Scripts, Wazuh rules)"
 # =============================================================================
 if [ $DRY_RUN = 1 ]; then
-    plan "create Sysnet Central admin, portal-automation + token, install Wazuh rules (Guacamole only if started with --profile guacamole)"
+    plan "create Sysnet Central admin, portal-automation + token, install Wazuh rules"
 else
     bash scripts/bootstrap_remote_access.sh | sed 's/^ *- /  ✓ /' || warn "remote access bootstrap failed -- re-run: bash scripts/bootstrap_remote_access.sh"
 fi
@@ -469,6 +472,16 @@ else
     chmod 644 /etc/cron.d/zabbix-stack
     mkdir -p "$STACK_DIR/.state"
     ok "/etc/cron.d/zabbix-stack installed ($(grep -cE '^[0-9*]' cron/zabbix-stack.cron) jobs)"
+fi
+# Daily security scans shown on the portal Dashboard: DAST (OWASP ZAP, 02:30) and Trivy (03:00)
+if [ $NO_CRON = 1 ]; then :
+elif [ $DRY_RUN = 1 ]; then plan "install /etc/cron.d/sysnet-dast (ZAP 02:30) and /etc/cron.d/sysnet-trivy (Trivy 03:00)"
+else
+    for c in sysnet-dast sysnet-trivy; do
+        sed "s|@STACK_DIR@|$STACK_DIR|g" cron/$c.cron > /etc/cron.d/$c && chmod 644 /etc/cron.d/$c
+    done
+    chmod 750 scripts/dast_scan.sh scripts/trivy_scan.sh
+    ok "/etc/cron.d/sysnet-dast + sysnet-trivy installed (first results appear after the next night run, or run scripts/dast_scan.sh now)"
 fi
 
 # =============================================================================

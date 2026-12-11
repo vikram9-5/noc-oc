@@ -2,7 +2,7 @@
 
 > **One repo, one command:** infrastructure monitoring (Zabbix), helpdesk (GLPI),
 > metrics and dashboards (VictoriaMetrics + Grafana), AI root-cause analysis,
-> security monitoring (Wazuh SIEM), remote support (Sysnet Central + Guacamole RDP),
+> security monitoring (Wazuh SIEM), remote support (Sysnet Central),
 > patching and script push, and a multi-tenant customer portal, all behind one nginx with TLS.
 
 ---
@@ -70,7 +70,7 @@ Wazuh is backed up separately by `host-scripts/wazuh_backup.sh`.
 | `/vm/vmui/` | VictoriaMetrics UI |
 | `/wazuh/` | Wazuh SIEM dashboard |
 | `/mesh/` | Sysnet Central (remote support with user consent + session recording) |
-| `/guacamole/`, `/rdp/*` | redirect to Sysnet Central (Guacamole is off by default) |
+| `/guacamole/`, `/rdp/*` | old links, redirect to Sysnet Central (Guacamole was removed on 2026-12-11) |
 
 Admin UIs are limited to `ADMIN_ALLOW_CIDRS`.
 
@@ -1072,7 +1072,7 @@ docker compose ps --format "table {{.Name}}\t{{.Status}}\t{{.Health}}"
 
 | Component | Where | Notes |
 |---|---|---|
-| **Guacamole** (browser RDP), **optional, off** | `guac-db`, `guacd`, `guacamole` services in compose profile `guacamole` | Not started by default; remote access is Sysnet Central only. Enable: `docker compose --profile guacamole up -d` and restore the `/guacamole/` proxy in `nginx.conf` |
+| **Guacamole** | removed 2026-12-11 | Remote access is Sysnet Central only. Old DB backup kept on the original server only. |
 | **Sysnet Central** (MeshCentral) | `meshcentral` service, `/mesh/` | Agent remote desktop/terminal/files with user-consent prompt and 30-day session recording. Config rendered from `meshcentral/config.json.template` |
 | **Portal → Remote Desktop** | `ui/src/pages/RemoteDesktop.jsx` | Opens Sysnet Central (the server RDP list and `.rdp` download were removed) |
 | **Portal → Patch & Scripts** | `routers/patch.py`, `pages/PatchScripts.jsx` | Script library (Windows/Linux/macOS), approval workflow (author ≠ approver, hash-checked versions), push via the limited `portal-automation` account, results + CSV, audit trail |
@@ -1097,3 +1097,12 @@ created in the Guacamole UI per site).
 - Output is redacted (passwords, tokens, keys) and removed after `PATCH_OUTPUT_RETENTION_DAYS` (default 180).
 - New admins can only be created from an MFA session; approvers must have MFA and an account older than 24 h.
 - Rotate the Sysnet Central automation token: `sudo scripts/rotate_mesh_token.sh` (90-day expiry, old tokens deleted).
+
+## Security scans (daily)
+
+| Scan | Tool | When | Output |
+|---|---|---|---|
+| DAST (passive, no attack payloads) | OWASP ZAP baseline, `scripts/dast_scan.sh` | 02:30, `/etc/cron.d/sysnet-dast` | Portal Dashboard (admins, last card); full report `/var/lib/sysnet-dast/` |
+| Container + config (SAST/SCA) | Trivy, `scripts/trivy_scan.sh` | 03:00, `/etc/cron.d/sysnet-trivy` | `/var/log/sysnet-portal/trivy-latest.json`, API `/api/security/trivy` (not shown on the Dashboard) |
+
+Both are installed by `install.sh`; the ZAP and Trivy images are pulled on the first run.

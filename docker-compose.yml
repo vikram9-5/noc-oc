@@ -161,7 +161,7 @@ services:
   # 2b. SNMP trap receiver (UDP 162 -> trap file read by zabbix-server)
   # ===========================================================================
   zabbix-snmptraps:
-    image: zabbix/zabbix-snmptraps:alpine-7.4.6
+    image: zabbix/zabbix-snmptraps:alpine-7.4.16
     container_name: zabbix-snmptraps
     logging: *default-logging
     environment:
@@ -178,7 +178,7 @@ services:
   # 3. Zabbix Web Frontend
   # ===========================================================================
   zabbix-web:
-    image: zabbix/zabbix-web-nginx-pgsql:alpine-7.4.6
+    image: zabbix/zabbix-web-nginx-pgsql:alpine-7.4.16
     container_name: zabbix-web
     mem_limit: 768m
     cpus: 1.0
@@ -209,7 +209,7 @@ services:
   # 4. Zabbix Web Service (PDF Reports)
   # ===========================================================================
   zabbix-web-service:
-    image: zabbix/zabbix-web-service:alpine-7.4.6
+    image: zabbix/zabbix-web-service:alpine-7.4.16
     container_name: zabbix-web-service
     mem_limit: 512m
     cpus: 0.5
@@ -225,7 +225,7 @@ services:
   # 5. Zabbix Agent2 (monitors the Zabbix host itself)
   # ===========================================================================
   zabbix-agent:
-    image: zabbix/zabbix-agent2:alpine-7.4.6
+    image: zabbix/zabbix-agent2:alpine-7.4.16
     container_name: zabbix-agent
     mem_limit: 128m
     cpus: 0.25
@@ -244,7 +244,7 @@ services:
   # 6. GLPI MariaDB
   # ===========================================================================
   glpi-mariadb:
-    image: mariadb:10.11.9
+    image: mariadb:10.11.20
     container_name: glpi-mariadb
     mem_limit: 1g
     cpus: 1.0
@@ -280,7 +280,7 @@ services:
     # exist on Docker Hub at all). Verified against
     # https://github.com/glpi-project/docker-images and
     # https://hub.docker.com/r/glpi/glpi/tags
-    image: glpi/glpi:10.0.26
+    image: glpi/glpi:10.0.28
     container_name: glpi
     mem_limit: 768m
     cpus: 1.0
@@ -479,7 +479,7 @@ services:
   #    Port 8428 is NOT exposed to the host; accessible via /vm/ through Nginx
   # ===========================================================================
   victoriametrics:
-    image: victoriametrics/victoria-metrics:v1.104.0
+    image: victoriametrics/victoria-metrics:v1.158.0
     container_name: victoriametrics
     mem_limit: 2g
     cpus: 2.0
@@ -508,7 +508,7 @@ services:
   # 10. Grafana – dashboards
   # ===========================================================================
   grafana:
-    image: grafana/grafana:11.3.2
+    image: grafana/grafana:11.6.16
     container_name: grafana
     mem_limit: 1g
     cpus: 1.0
@@ -557,7 +557,7 @@ services:
   # 11. VMAgent – scrapes internal metrics → VictoriaMetrics
   # ===========================================================================
   vmagent:
-    image: victoriametrics/vmagent:v1.104.0
+    image: victoriametrics/vmagent:v1.158.0
     container_name: vmagent
     mem_limit: 512m
     cpus: 0.5
@@ -918,7 +918,22 @@ services:
 
 # =============================================================================
 # Networks
-# =============================================================================
+# =============================================================================  # ===========================================================================
+  # Host metrics of this server (CPU, RAM, disk, network) for VictoriaMetrics/Grafana.
+  # Reads the host through /host (read-only); scraped by vmagent as node-exporter:9100,
+  # no port published on the host.
+  # ===========================================================================
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    container_name: node-exporter
+    restart: unless-stopped
+    pid: host
+    command: ["--path.rootfs=/host"]
+    volumes:
+      - /:/host:ro,rslave
+    networks:
+      - monitoring-net
+
 networks:
   monitoring-net:
     driver: bridge
