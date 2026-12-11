@@ -30,24 +30,23 @@ sudo ./install.sh                # deploy (server IP is detected)
 | 5 | Build images and start | `docker compose build && up -d`, waits for health |
 | 6 | Databases, Zabbix, GLPI | pgvector/TimescaleDB, Zabbix admin, GLPI API tokens and SLAs, token wiring |
 | 7 | Wazuh SIEM | `scripts/install_wazuh.sh` (skip with `--no-wazuh`) |
-| 8 | Remote access bootstrap | `scripts/bootstrap_remote_access.sh`: Guacamole + Sysnet Central admins, `portal-automation` account, Wazuh rules |
+| 8 | Remote access bootstrap | `scripts/bootstrap_remote_access.sh`: Sysnet Central admin, `portal-automation` account, Wazuh rules |
 | 9 | AI models | Ollama models (skip with `--skip-llm`) |
 | 10 | Host agent, Zabbix automation, cron, check | agent2 on the VM, retention/tags/alerting, `/etc/cron.d/zabbix-stack` + `/etc/cron.d/sysnet-wazuh`, end-to-end test |
 
 **Where the passwords go (root-only files, never in Git):**
 
 - `credentials.txt`: Zabbix, GLPI, Grafana, portal, VictoriaMetrics
-- `/root/sysnet-remote-access-credentials.txt`: Guacamole, Sysnet Central, Wazuh dashboard
+- `/root/sysnet-remote-access-credentials.txt`: Sysnet Central, Wazuh dashboard
 
 ### After the first deploy (manual, by design)
 
 1. Log in to every UI and **change the generated admin passwords** if your policy needs it.
 2. Portal: **Patch & Scripts → Set up MFA**, then add at least one **patch approver** (a different admin).
 3. Sysnet Central (`/mesh/`): log in as `sysnet-admin`, enrol MFA, install agents into **Sysnet Managed**.
-4. Guacamole (`/guacamole/`): enrol TOTP, add the RDP connections for this site.
-5. Install Zabbix / Wazuh agents on the machines you monitor (enrollment password: `ENROLL_PASSWORD`
+4. Install Zabbix / Wazuh agents on the machines you monitor (enrollment password: `ENROLL_PASSWORD`
    in `/opt/wazuh-poc/wazuh-docker/single-node/.env`).
-6. Set `ADMIN_ALLOW_CIDRS` in `.env` to the networks allowed to open admin UIs, then `./nginx/generate_admin_allow.sh`.
+5. Set `ADMIN_ALLOW_CIDRS` in `.env` to the networks allowed to open admin UIs, then `./nginx/generate_admin_allow.sh`.
 
 ### Moving an existing server (data)
 
@@ -68,7 +67,7 @@ Wazuh is backed up separately by `host-scripts/wazuh_backup.sh`.
 | `/vm/vmui/` | VictoriaMetrics UI |
 | `/wazuh/` | Wazuh SIEM dashboard |
 | `/mesh/` | Sysnet Central (remote support with user consent + session recording) |
-| `/guacamole/` | Browser RDP (TOTP enforced) |
+| `/guacamole/`, `/rdp/*` | redirect to Sysnet Central (Guacamole is off by default) |
 
 Admin UIs are limited to `ADMIN_ALLOW_CIDRS`.
 
@@ -1070,9 +1069,9 @@ docker compose ps --format "table {{.Name}}\t{{.Status}}\t{{.Health}}"
 
 | Component | Where | Notes |
 |---|---|---|
-| **Guacamole** (browser RDP) | `guac-db`, `guacd`, `guacamole` services, `/guacamole/` | TOTP enforced; factory `guacadmin` disabled by bootstrap. GLPI "Connect (RDP)" link → `/rdp/go?h=<host>` |
+| **Guacamole** (browser RDP), **optional, off** | `guac-db`, `guacd`, `guacamole` services in compose profile `guacamole` | Not started by default; remote access is Sysnet Central only. Enable: `docker compose --profile guacamole up -d` and restore the `/guacamole/` proxy in `nginx.conf` |
 | **Sysnet Central** (MeshCentral) | `meshcentral` service, `/mesh/` | Agent remote desktop/terminal/files with user-consent prompt and 30-day session recording. Config rendered from `meshcentral/config.json.template` |
-| **Portal → Remote Desktop** | `customer-portal/api/routers/rdp.py`, `ui/src/pages/RemoteDesktop.jsx` | Browser (Guacamole) and `.rdp` download for Windows hosts from Zabbix |
+| **Portal → Remote Desktop** | `ui/src/pages/RemoteDesktop.jsx` | Opens Sysnet Central (the server RDP list and `.rdp` download were removed) |
 | **Portal → Patch & Scripts** | `routers/patch.py`, `pages/PatchScripts.jsx` | Script library (Windows/Linux/macOS), approval workflow (author ≠ approver, hash-checked versions), push via the limited `portal-automation` account, results + CSV, audit trail |
 | **Portal MFA + lockout** | `api/security.py`, `routers/auth.py` | TOTP for admins (required for Patch & Scripts), 5 failed logins → 15 min lock |
 | **Wazuh integration** | `wazuh/custom-rules/`, `wazuh/host-agent-localfile.xml` | Portal security events (`/var/log/sysnet-portal/portal-security.json`) → rules 100400-100414 |

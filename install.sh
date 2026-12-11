@@ -396,12 +396,11 @@ else
 fi
 
 # =============================================================================
-step "Remote access bootstrap (Guacamole, Sysnet Central, Patch & Scripts, Wazuh rules)"
+step "Remote access bootstrap (Sysnet Central, Patch & Scripts, Wazuh rules)"
 # =============================================================================
 if [ $DRY_RUN = 1 ]; then
-    plan "create Guacamole/Sysnet Central admins, disable guacadmin, create portal-automation + token, install Wazuh rules"
+    plan "create Sysnet Central admin, portal-automation + token, install Wazuh rules (Guacamole only if started with --profile guacamole)"
 else
-    wait_healthy guac-db 120 || true
     bash scripts/bootstrap_remote_access.sh | sed 's/^ *- /  ✓ /' || warn "remote access bootstrap failed -- re-run: bash scripts/bootstrap_remote_access.sh"
 fi
 
@@ -497,7 +496,7 @@ Grafana          https://$SERVER_IP/grafana/     $GRAFANA_ADMIN_USER / $GRAFANA_
 GLPI             https://$SERVER_IP/glpi/        glpi / $GLPI_PASSWORD
 Customer portal  https://$SERVER_IP/portal/      $PORTAL_ADMIN_EMAIL / $PORTAL_ADMIN_PASSWORD
 VictoriaMetrics  https://$SERVER_IP/vm/vmui/     ${VM_HTTP_USER:-vmadmin} / $VM_HTTP_PASSWORD
-Guacamole / Sysnet Central admins: see /root/sysnet-remote-access-credentials.txt
+Sysnet Central / Wazuh admins: see /root/sysnet-remote-access-credentials.txt
 EOF
     chmod 600 credentials.txt
     if [ "$VERIFY" = ok ]; then echo "${G}${B}  DEPLOY COMPLETE -- all connectivity checks passed${N}"

@@ -902,6 +902,7 @@ services:
   #     Internal only: no published ports; reached via nginx /guacamole/ (admin allowlist)
   # ===========================================================================
   guac-db:
+    profiles: ["guacamole"]   # off since 2026-12-11 (remote = Sysnet Central). Start: docker compose --profile guacamole up -d
     image: postgres:15-alpine
     container_name: guac-db
     restart: unless-stopped
@@ -919,6 +920,7 @@ services:
       - monitoring-net
 
   guacd:
+    profiles: ["guacamole"]   # off since 2026-12-11 (remote = Sysnet Central). Start: docker compose --profile guacamole up -d
     image: guacamole/guacd:1.5.5
     container_name: guacd
     restart: unless-stopped
@@ -929,6 +931,7 @@ services:
       - monitoring-net
 
   guacamole:
+    profiles: ["guacamole"]   # off since 2026-12-11 (remote = Sysnet Central). Start: docker compose --profile guacamole up -d
     image: guacamole/guacamole:1.5.5
     container_name: guacamole
     restart: unless-stopped
