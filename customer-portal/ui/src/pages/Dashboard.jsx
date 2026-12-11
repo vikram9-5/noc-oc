@@ -7,6 +7,7 @@ import HostStatusDonut from '../components/HostStatusDonut'
 import DeviceTypeDonut from '../components/DeviceTypeDonut'
 import HostListModal from '../components/HostListModal'
 import DastCard from '../components/DastCard'
+import TrivyCard from '../components/TrivyCard'
 import ResourceGauge from '../components/ResourceGauge'
 import Sparkline from '../components/Sparkline'
 import TrendChart from '../components/TrendChart'
@@ -439,8 +440,13 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* Scheduled DAST (OWASP ZAP) result: admins only, always the last section */}
-      {user.is_admin && <DastCard />}
+      {/* Security scans, admins only, always the last section: DAST (OWASP ZAP) | SAST/container (Trivy) */}
+      {user.is_admin && (
+        <div className="grid grid-cols-1 2xl:grid-cols-2 gap-6 items-start">
+          <DastCard />
+          <TrivyCard />
+        </div>
+      )}
 
       {viewDeviceType && (
         <HostListModal deviceType={viewDeviceType} initialStatus={viewStatus} onClose={() => setViewDeviceType(null)} />

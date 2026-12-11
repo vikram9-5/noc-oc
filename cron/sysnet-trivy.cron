@@ -1,0 +1,3 @@
+# Daily Trivy scan of all running container images + stack config; result shown on the portal Dashboard
+SHELL=/bin/bash
+0 3 * * * root /home/rajeev/zabbix-stack/scripts/trivy_scan.sh >> /var/log/sysnet-trivy.log 2>&1

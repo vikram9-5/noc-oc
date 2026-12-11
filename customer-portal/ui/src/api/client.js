@@ -43,6 +43,7 @@ export const dashboardApi = {
 
 export const securityApi = {
   dast: () => api.get('/security/dast'),
+  trivy: () => api.get('/security/trivy'),
 }
 
 export const hostsApi = {
