@@ -865,7 +865,7 @@ services:
   # 15. Nginx Reverse Proxy – TLS termination
   # ===========================================================================
   nginx-proxy:
-    image: nginx:1.27-alpine
+    image: nginx:stable-alpine
     container_name: nginx-proxy
     mem_limit: 256m
     cpus: 0.5

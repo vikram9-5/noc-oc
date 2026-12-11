@@ -26,7 +26,8 @@ import time
 
 import asyncssh
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError as JWTError
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
