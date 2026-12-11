@@ -34,6 +34,15 @@
   .badge-blue   { @apply inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-500/10 text-blue-700 border border-blue-500/25; }
   .badge-gray   { @apply inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-500/10 text-slate-600 border border-slate-500/25; }
 
+  /* Severity badges: the only place severity colours are defined (see lib/severity.js) */
+  .sev { @apply inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border; }
+  .sev-disaster { @apply sev text-white bg-sev-disaster border-sev-disaster; }
+  .sev-high     { @apply sev text-sev-high bg-sev-high/10 border-sev-high/30; }
+  .sev-average  { @apply sev text-[#b54708] bg-sev-average/10 border-sev-average/30; }
+  .sev-warning  { @apply sev text-[#854a0e] bg-sev-warning/10 border-sev-warning/30; }
+  .sev-info     { @apply sev text-sev-info bg-sev-info/10 border-sev-info/30; }
+  .sev-none     { @apply sev text-ink-500 bg-ink-100 border-ink-300; }
+
   /* Button variants */
   .btn-primary {
     @apply inline-flex items-center gap-2 px-4 py-2 bg-brand-500 hover:bg-brand-600

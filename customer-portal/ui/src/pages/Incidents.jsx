@@ -1,11 +1,8 @@
+import { severityBadge } from '../lib/severity'
 import { useEffect, useState } from 'react'
 import { incidentsApi } from '../api/client'
 import { AlertTriangle, Filter, RefreshCw } from 'lucide-react'
 
-const SEVERITY_BADGE = {
-  Disaster: 'badge-red', High: 'badge-red', Average: 'badge-yellow',
-  Warning: 'badge-yellow', Information: 'badge-blue', 'Not classified': 'badge-gray',
-}
 
 export default function Incidents() {
   const [incidents, setIncidents] = useState([])
@@ -101,7 +98,7 @@ export default function Incidents() {
                         {i.problem.length > 60 ? i.problem.slice(0, 60) + '…' : i.problem}
                       </span>
                     </td>
-                    <td><span className={SEVERITY_BADGE[i.severity] || 'badge-gray'}>{i.severity}</span></td>
+                    <td><span className={severityBadge(i.severity)}>{i.severity}</span></td>
                     <td>
                       <span className={i.status === 'open' ? 'badge-red' : 'badge-green'}>
                         {i.status === 'open' ? '● Open' : '✓ Resolved'}

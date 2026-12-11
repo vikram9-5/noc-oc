@@ -29,6 +29,12 @@ export default {
         // match the reference "Monitoring Portal" mock -- everything else
         // (page content, cards) stays on the light "surface" scale above.
         ink: {
+          // 50-500: neutral greys for content on light cards (were referenced
+          // by Patch & Scripts / Remote Desktop but missing, so rendered unstyled)
+          50:  '#f9fafb',
+          100: '#f2f4f7',
+          300: '#d0d5dd',
+          500: '#667085',
           950: '#0a0f1e',
           900: '#0f1626',
           800: '#161e33',
@@ -40,6 +46,10 @@ export default {
         // ── Device-type accents for the Infrastructure Overview panel --
         // one distinct hue per category so the table/donut stay
         // scannable at a glance.
+        sev: {
+          disaster: '#b42318', high: '#e04f16', average: '#dc6803',
+          warning: '#ca8504', info: '#1570ef', none: '#667085',
+        },
         device: {
           server: '#3c3fc4',
           switch: '#0f9d8e',

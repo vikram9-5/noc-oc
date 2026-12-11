@@ -1,3 +1,4 @@
+import { severityDot } from '../lib/severity'
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import {
@@ -11,10 +12,6 @@ import sysnetIcon from '../assets/sysnet-icon.png'
 import { format, parseISO } from 'date-fns'
 import { incidentsApi } from '../api/client'
 
-const SEVERITY_DOT = {
-  Disaster: 'bg-red-500', High: 'bg-red-500', Average: 'bg-amber-500',
-  Warning: 'bg-amber-500', Information: 'bg-blue-500', 'Not classified': 'bg-slate-400',
-}
 
 function fmtNotifTime(s) {
   if (!s) return ''
@@ -78,6 +75,7 @@ export default function Layout() {
   const [notifOpen, setNotifOpen] = useState(false)
   const [now, setNow] = useState(new Date())
   const [lastUpdated, setLastUpdated] = useState(null)
+  const [fetchError, setFetchError] = useState(false)
   const [problems, setProblems] = useState([])
   const menuRef = useRef(null)
   const notifRef = useRef(null)
@@ -100,9 +98,11 @@ export default function Layout() {
   // fetch (pages dispatch this after their own load() resolves), not a
   // fixed timer -- so it's honest about when data last actually changed.
   useEffect(() => {
-    const onUpdated = () => setLastUpdated(new Date())
+    const onUpdated = () => { setLastUpdated(new Date()); setFetchError(false) }
+    const onError = () => setFetchError(true)
     window.addEventListener('portal:updated', onUpdated)
-    return () => window.removeEventListener('portal:updated', onUpdated)
+    window.addEventListener('portal:error', onError)
+    return () => { window.removeEventListener('portal:updated', onUpdated); window.removeEventListener('portal:error', onError) }
   }, [])
 
   // Real active problems for the notification bell -- polled independently
@@ -112,8 +112,8 @@ export default function Layout() {
     if (nvrOnly) return
     let cancelled = false
     const load = () => incidentsApi.active()
-      .then(r => { if (!cancelled) setProblems(r.data) })
-      .catch(() => {})
+      .then(r => { if (!cancelled) { setProblems(r.data); window.dispatchEvent(new CustomEvent('portal:updated')) } })
+      .catch(() => { if (!cancelled) window.dispatchEvent(new CustomEvent('portal:error')) })
     load()
     const t = setInterval(load, NOTIF_REFRESH_MS)
     window.addEventListener('portal:refresh', load)
@@ -317,10 +317,7 @@ export default function Layout() {
               </span>
             )}
 
-            <div className="hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200">
-              <span className="pulse-dot green" />
-              <span className="text-xs text-emerald-700 font-medium">Live</span>
-            </div>
+            <LiveStatus now={now} lastUpdated={lastUpdated} error={fetchError} />
 
             <button
               onClick={() => window.dispatchEvent(new CustomEvent('portal:refresh'))}
@@ -358,7 +355,7 @@ export default function Layout() {
                     <ul className="max-h-80 overflow-y-auto divide-y divide-surface-700">
                       {problems.slice(0, 8).map(p => (
                         <li key={p.id} className="flex items-start gap-2.5 px-4 py-2.5">
-                          <span className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${SEVERITY_DOT[p.severity] || 'bg-slate-400'}`} />
+                          <span className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${severityDot(p.severity)}`} />
                           <div className="min-w-0 flex-1">
                             <p className="text-xs font-medium text-slate-800 truncate">{p.host}</p>
                             <p className="text-xs text-slate-500 truncate" title={p.problem}>{p.problem}</p>
@@ -412,6 +409,31 @@ export default function Layout() {
           <Outlet />
         </div>
       </main>
+    </div>
+  )
+}
+
+// Honest data-freshness pill: green only while data really arrived recently.
+// Refresh is every 60 s, so > 150 s without a successful fetch = stale.
+function LiveStatus({ now, lastUpdated, error }) {
+  const age = lastUpdated ? Math.max(0, Math.round((now - lastUpdated) / 1000)) : null
+  const ago = age == null ? '' : age < 60 ? `${age}s ago` : `${Math.floor(age / 60)}m ago`
+  let cls = 'bg-emerald-50 border-emerald-200 text-emerald-700', dot = 'pulse-dot green', text = `Live${ago ? ' · ' + ago : ''}`
+  let tip = 'Data refreshed automatically every 60 seconds'
+  if (error) {
+    cls = 'bg-red-50 border-red-200 text-red-700'; dot = 'pulse-dot red'
+    text = `Data error${ago ? ' · last good ' + ago : ''}`
+    tip = 'The last refresh failed. Numbers on screen may be out of date.'
+  } else if (age == null || age > 150) {
+    cls = 'bg-amber-50 border-amber-200 text-amber-800'; dot = 'w-2 h-2 rounded-full bg-amber-500'
+    text = age == null ? 'Waiting for data' : `Stale · ${ago}`
+    tip = 'No successful refresh recently. Numbers on screen may be out of date.'
+  }
+  return (
+    <div role="status" aria-live="polite" title={tip}
+         className={`hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-lg border ${cls}`}>
+      <span className={dot} />
+      <span className="text-xs font-medium tabular-nums">{text}</span>
     </div>
   )
 }

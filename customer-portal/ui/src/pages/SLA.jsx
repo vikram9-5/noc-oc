@@ -538,7 +538,7 @@ export default function SLA() {
               <ResponsiveContainer width="100%" height="100%">
                 <RadialBarChart cx="50%" cy="50%" innerRadius="60%" outerRadius="90%"
                   barSize={12} data={[{ value: report.overall_uptime }]} startAngle={210} endAngle={-30}>
-                  <RadialBar dataKey="value" cornerRadius={6} background={{ fill: '#1e293b' }}>
+                  <RadialBar dataKey="value" cornerRadius={6} background={{ fill: '#eef0f6' }}>
                     <Cell fill={gaugeColor} />
                   </RadialBar>
                 </RadialBarChart>

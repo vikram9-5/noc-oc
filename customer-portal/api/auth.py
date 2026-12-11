@@ -68,6 +68,26 @@ async def get_current_user(
         select(User).where(User.id == int(user_id)).options(selectinload(User.tenant))
     )
     user = result.scalar_one_or_none()
+    # Fail closed: an empty zabbix_hostgroup / glpi_entity_id 0 means "everything"
+    # downstream, which is only acceptable for admins. A customer account whose
+    # tenant is missing, inactive or not scoped gets nothing instead of everything.
+    if user and not user.is_admin:
+        t = user.tenant
+        reason = None
+        if t is None:
+            reason = "no_tenant"
+        elif not t.is_active:
+            reason = "tenant_inactive"
+        elif not (t.zabbix_hostgroup or "").strip():
+            reason = "no_hostgroup"
+        elif not t.nvr_only and not (t.glpi_entity_id or 0) > 0:
+            reason = "no_glpi_entity"
+        if reason:
+            from security import sec_event
+            sec_event("tenant_scope_blocked", user=user.email, tenant_id=user.tenant_id,
+                      reason=reason, path=request.url.path)
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="Your account is not linked to a customer scope yet. Please contact Sysnet support.")
     if (user and not user.is_admin and user.tenant and user.tenant.nvr_only
             and not request.url.path.startswith(NVR_ONLY_PATHS)):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not available for this account")

@@ -1,3 +1,4 @@
+import { severityBadge } from '../lib/severity'
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { dashboardApi, incidentsApi, ticketsApi } from '../api/client'
@@ -17,10 +18,6 @@ import { format, parseISO } from 'date-fns'
 
 const REFRESH_MS = 60000
 
-const SEVERITY_COLORS = {
-  Disaster: 'badge-red', High: 'badge-red', Average: 'badge-yellow',
-  Warning: 'badge-yellow', Information: 'badge-blue', 'Not classified': 'badge-gray',
-}
 
 const DEVICE_ICONS = {
   Servers: Server, Switches: Network, Firewalls: ShieldAlert, Routers: RouterIcon,
@@ -63,7 +60,7 @@ export default function Dashboard() {
         const r = await dashboardApi.nvr()
         setNvrs(r.data || [])
         window.dispatchEvent(new CustomEvent('portal:updated'))
-      } catch { /* keep last good data */ }
+      } catch { window.dispatchEvent(new CustomEvent('portal:error')) /* keep last good data */ }
       setLoading(false)
       return
     }
@@ -81,7 +78,7 @@ export default function Dashboard() {
       setRecentTickets(t.data.slice(0, 4))
       setRecentEvents(ev.data.slice(0, 6))
       window.dispatchEvent(new CustomEvent('portal:updated'))
-    } catch { /* keep showing last good data on a transient failure */ }
+    } catch { window.dispatchEvent(new CustomEvent('portal:error')) /* keep showing last good data on a transient failure */ }
     setLoading(false)
   }, [nvrOnly])
 
@@ -345,10 +342,10 @@ export default function Dashboard() {
             <Link to="/incidents" className="text-xs font-medium text-brand-600 hover:text-brand-700">View All</Link>
           </div>
           <div className="grid grid-cols-4 gap-2 mb-4">
-            <SeverityMini label="Critical" value={stats?.alert_severity?.critical} color="text-red-600 bg-red-50 border-red-100" />
-            <SeverityMini label="High" value={stats?.alert_severity?.high} color="text-orange-600 bg-orange-50 border-orange-100" />
-            <SeverityMini label="Warning" value={stats?.alert_severity?.warning} color="text-amber-600 bg-amber-50 border-amber-100" />
-            <SeverityMini label="Info" value={stats?.alert_severity?.info} color="text-blue-600 bg-blue-50 border-blue-100" />
+            <SeverityMini label="Critical" value={stats?.alert_severity?.critical} color="text-sev-disaster bg-sev-disaster/5 border-sev-disaster/20" />
+            <SeverityMini label="High" value={stats?.alert_severity?.high} color="text-sev-high bg-sev-high/5 border-sev-high/20" />
+            <SeverityMini label="Warning" value={stats?.alert_severity?.warning} color="text-[#854a0e] bg-sev-warning/5 border-sev-warning/20" />
+            <SeverityMini label="Info" value={stats?.alert_severity?.info} color="text-sev-info bg-sev-info/5 border-sev-info/20" />
           </div>
           {activeProblems.length === 0 ? (
             <p className="text-sm text-slate-400 py-4 text-center">No active problems</p>
@@ -357,7 +354,7 @@ export default function Dashboard() {
               {activeProblems.map(p => (
                 <li key={p.id} className="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-surface-700 last:border-0">
                   <span className="text-slate-600 truncate">{fmtTime(p.started_at)} · {p.host}</span>
-                  <span className={SEVERITY_COLORS[p.severity] || 'badge-gray'}>{p.severity}</span>
+                  <span className={severityBadge(p.severity)}>{p.severity}</span>
                 </li>
               ))}
             </ul>
@@ -414,7 +411,7 @@ export default function Dashboard() {
                   <p className="text-xs text-slate-500 truncate" title={ev.problem}>{ev.problem}</p>
                 </div>
                 {ev.occurrences > 1 && <span className="badge-yellow shrink-0">×{ev.occurrences}</span>}
-                <span className={SEVERITY_COLORS[ev.severity] || 'badge-gray'}>{ev.severity}</span>
+                <span className={severityBadge(ev.severity)}>{ev.severity}</span>
                 <span className="text-[11px] text-slate-400 shrink-0 w-14 text-right">{fmtTime(ev.started_at)}</span>
               </li>
             ))}
